@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: sentinel-nexus
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python3 app.py
+    envVars:
+      - key: META_API_VERSION
+        value: v25.0
+      - key: META_WEBHOOK_VERIFY_TOKEN
+        value: sentinel_nexus_verify
+      - key: META_PHONE_NUMBER_ID
+        sync: false
+      - key: META_ACCESS_TOKEN
+        sync: false
+      - key: ADMIN_PIN
+        sync: false
+      - key: GATE_DEVICE_KEY
+        sync: false
+      - key: DEFAULT_RECIPIENT
+        value: "17879090700"

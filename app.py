@@ -1,0 +1,702 @@
+#!/usr/bin/env python3
+"""Sentinel Nexus Admin Web Dashboard, WhatsApp Alert API & Meta Webhook Server."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import socket
+import subprocess
+from http import HTTPStatus
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+import db
+import relay
+import tts
+import whatsapp
+
+STATIC_DIR = Path(__file__).with_name("static")
+DEFAULT_PORT = int(os.getenv("PORT", "8080"))
+DEFAULT_GATE_DEVICE_KEY = "sentinel_gate_key"
+
+
+def get_admin_pin() -> str:
+    whatsapp.load_dotenv()
+    return os.getenv("ADMIN_PIN", "").strip()
+
+
+def get_gate_device_key() -> str:
+    whatsapp.load_dotenv()
+    return os.getenv("GATE_DEVICE_KEY", DEFAULT_GATE_DEVICE_KEY).strip() or DEFAULT_GATE_DEVICE_KEY
+
+
+def _pin_cookie_token(pin: str) -> str:
+    return hashlib.sha256(f"sentinel-nexus-admin:{pin}".encode("utf-8")).hexdigest()
+
+
+def dispatch_gate_open(source: str = "dashboard", duration: float = 1.5) -> dict[str, Any]:
+    """Queue command for standalone Wi-Fi ESP-01 relay AND pulse local USB relay if attached."""
+    cmd = db.enqueue_gate_open(source=source, duration_ms=int(duration * 1000))
+    wifi_state = db.get_wifi_relay_heartbeat()
+    local_res = relay.trigger_gate_open(duration=duration) if relay.get_relay_status()["configured"] else None
+
+    if local_res and local_res.get("ok"):
+        return {
+            "ok": True,
+            "mode": local_res.get("mode", "serial"),
+            "queued_command_id": cmd["id"],
+            "wifi_relay_online": wifi_state["online"],
+            "message": local_res.get("message", "Gate relay triggered."),
+        }
+    if wifi_state["online"]:
+        return {
+            "ok": True,
+            "mode": "wifi-queue",
+            "queued_command_id": cmd["id"],
+            "wifi_relay_online": True,
+            "message": f"Wi-Fi gate relay command #{cmd['id']} queued (ESP-01 online).",
+        }
+    if local_res and not local_res.get("ok"):
+        return {
+            "ok": False,
+            "mode": local_res.get("mode", "serial"),
+            "queued_command_id": cmd["id"],
+            "wifi_relay_online": False,
+            "error": local_res.get("error", "Gate relay error."),
+        }
+    return {
+        "ok": True,
+        "mode": "wifi-queue",
+        "queued_command_id": cmd["id"],
+        "wifi_relay_online": False,
+        "message": f"Gate command #{cmd['id']} queued for Wi-Fi relay (waiting for ESP-01 to connect).",
+    }
+
+
+def get_lan_ips() -> list[str]:
+    """Return local LAN IPs, preferring Wi-Fi (en1/en0) so phones on Wi-Fi connect easily."""
+    ips: list[str] = []
+    for iface in ("en1", "en0"):
+        try:
+            out = subprocess.check_output(
+                ["ipconfig", "getifaddr", iface], stderr=subprocess.DEVNULL, text=True
+            ).strip()
+            if out and out not in ips:
+                ips.append(out)
+        except Exception:
+            pass
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            primary = s.getsockname()[0]
+            if primary and primary not in ips:
+                ips.append(primary)
+    except OSError:
+        pass
+
+    return ips or ["127.0.0.1"]
+
+
+def parse_webhook_decision(message: dict[str, Any]) -> tuple[str | None, int | None]:
+    """Extract ('approved' | 'denied', optional log_id) from a WhatsApp incoming message."""
+    msg_type = message.get("type", "")
+    raw_id = ""
+    raw_text = ""
+
+    if msg_type == "interactive":
+        btn = (message.get("interactive") or {}).get("button_reply") or {}
+        raw_id = (btn.get("id") or "").strip().lower()
+        raw_text = (btn.get("title") or "").strip().lower()
+    elif msg_type == "button":
+        btn = message.get("button") or {}
+        raw_id = (btn.get("payload") or "").strip().lower()
+        raw_text = (btn.get("text") or "").strip().lower()
+    elif msg_type == "text":
+        raw_text = ((message.get("text") or {}).get("body") or "").strip().lower()
+
+    match = re.fullmatch(r"(approve|deny):(\d+|latest)", raw_id)
+    if match:
+        decision = "approved" if match.group(1) == "approve" else "denied"
+        log_id = int(match.group(2)) if match.group(2).isdigit() else None
+        return decision, log_id
+
+    if any(word in raw_text for word in ("approve", "open", "allow", "yes", "si", "sí")):
+        return "approved", None
+    if any(word in raw_text for word in ("deny", "reject", "decline", "block", "no")):
+        return "denied", None
+    return None, None
+
+
+def handle_incoming_webhook(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Process Meta WhatsApp Cloud API webhook payload and update gate status."""
+    actions: list[dict[str, Any]] = []
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            value = change.get("value") or {}
+            for message in value.get("messages") or []:
+                sender_phone = db.sanitize_phone(message.get("from") or "")
+                decision, log_id = parse_webhook_decision(message)
+                if not decision:
+                    continue
+
+                log_entry = db.get_visitor_log(log_id) if log_id is not None else None
+                if not log_entry and sender_phone:
+                    log_entry = db.find_latest_pending_log_by_phone(sender_phone)
+
+                if not log_entry:
+                    continue
+
+                # Ensure only the alerted resident's phone can approve/deny that visit
+                if sender_phone and log_entry["recipient_phone"][-10:] != sender_phone[-10:]:
+                    print(
+                        f"[WEBHOOK] Ignored decision from +{sender_phone} "
+                        f"(expected +{log_entry['recipient_phone']})"
+                    )
+                    continue
+
+                updated = db.update_gate_status(log_entry["id"], decision)
+                if not updated:
+                    continue
+
+                apt = f" (Apt {updated['apartment']})" if updated.get("apartment") else ""
+                if decision == "approved":
+                    relay_res = dispatch_gate_open(source=f"whatsapp:{sender_phone}")
+                    print(
+                        f"\n[GATE ACTION] APPROVED by +{sender_phone} — "
+                        f"Opening gate for {updated['visitor_name']} visiting {updated['resident_name']}{apt} "
+                        f"| Relay: {relay_res}\n"
+                    )
+                    reply_text = (
+                        f"Gate APPROVED for {updated['visitor_name']} "
+                        f"({updated['resident_name']}{apt}). Opening gate now."
+                    )
+                else:
+                    print(
+                        f"\n[GATE ACTION] DENIED by +{sender_phone} — "
+                        f"Entry denied for {updated['visitor_name']} visiting {updated['resident_name']}{apt}\n"
+                    )
+                    reply_text = (
+                        f"Gate DENIED for {updated['visitor_name']} "
+                        f"({updated['resident_name']}{apt}). Security has been notified."
+                    )
+
+                if sender_phone:
+                    whatsapp.send_text_message(sender_phone, reply_text)
+
+                actions.append(
+                    {
+                        "log_id": updated["id"],
+                        "decision": decision,
+                        "visitor_name": updated["visitor_name"],
+                    }
+                )
+    return actions
+
+
+class SentinelHandler(BaseHTTPRequestHandler):
+    server_version = "SentinelNexus/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        print(f"[{self.address_string()}] {format % args}")
+
+    def _is_authenticated(self) -> bool:
+        pin = get_admin_pin()
+        if not pin:
+            return True
+        expected = _pin_cookie_token(pin)
+        header_pin = (self.headers.get("X-Admin-Pin") or "").strip()
+        if header_pin and hmac.compare_digest(header_pin, pin):
+            return True
+        cookie_hdr = self.headers.get("Cookie") or ""
+        if cookie_hdr:
+            jar = SimpleCookie()
+            try:
+                jar.load(cookie_hdr)
+                morsel = jar.get("sentinel_admin")
+                if morsel and hmac.compare_digest(morsel.value, expected):
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _require_auth(self) -> bool:
+        if self._is_authenticated():
+            return True
+        self._send_json({"error": "Admin PIN required.", "auth_required": True}, HTTPStatus.UNAUTHORIZED)
+        return False
+
+    def _send_json(
+        self, payload: Any, status: int = HTTPStatus.OK, extra_headers: dict[str, str] | None = None
+    ) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_plain(self, text: str, status: int = HTTPStatus.OK) -> None:
+        body = text.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_file(self, path: Path, content_type: str) -> None:
+        if not path.is_file():
+            self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+            return
+        data = path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length).decode("utf-8")
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Invalid JSON request body.") from exc
+        if not isinstance(data, dict):
+            raise ValueError("JSON body must be an object.")
+        return data
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path in {"/", "/index.html"}:
+            self._send_file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
+            return
+        if path == "/manifest.json":
+            self._send_file(STATIC_DIR / "manifest.json", "application/manifest+json; charset=utf-8")
+            return
+        if path == "/icon.svg":
+            self._send_file(STATIC_DIR / "icon.svg", "image/svg+xml")
+            return
+        if path == "/icon.png":
+            if (STATIC_DIR / "icon.png").is_file():
+                self._send_file(STATIC_DIR / "icon.png", "image/png")
+                return
+            self._send_file(STATIC_DIR / "icon.svg", "image/svg+xml")
+            return
+        if path == "/logo":
+            for filename, mime in (
+                ("logo.png", "image/png"),
+                ("logo.webp", "image/webp"),
+                ("logo.jpg", "image/jpeg"),
+                ("logo.jpeg", "image/jpeg"),
+                ("logo.svg", "image/svg+xml"),
+            ):
+                candidate = STATIC_DIR / filename
+                if candidate.is_file():
+                    self._send_file(candidate, mime)
+                    return
+            self._send_file(STATIC_DIR / "icon.svg", "image/svg+xml")
+            return
+
+        if path == "/webhook":
+            qs = parse_qs(parsed.query)
+            mode = qs.get("hub.mode", [""])[0]
+            token = qs.get("hub.verify_token", [""])[0]
+            challenge = qs.get("hub.challenge", [""])[0]
+            cfg = whatsapp.get_meta_config()
+            if mode == "subscribe" and token == cfg["webhook_verify_token"]:
+                print("[WEBHOOK] Meta webhook verification succeeded.")
+                self._send_plain(challenge, HTTPStatus.OK)
+            else:
+                print("[WEBHOOK] Meta webhook verification failed (token mismatch).")
+                self._send_plain("Forbidden", HTTPStatus.FORBIDDEN)
+            return
+
+        if path == "/api/auth/status":
+            self._send_json(
+                {
+                    "pin_enabled": bool(get_admin_pin()),
+                    "authenticated": self._is_authenticated(),
+                }
+            )
+            return
+
+        if path == "/api/gate/poll":
+            qs = parse_qs(parsed.query)
+            provided_key = qs.get("key", [""])[0].strip()
+            device_id = (qs.get("device", ["esp01-main"])[0].strip() or "esp01-main")[:40]
+            if not hmac.compare_digest(provided_key, get_gate_device_key()):
+                self._send_plain("UNAUTHORIZED", HTTPStatus.UNAUTHORIZED)
+                return
+            cmd = db.claim_next_gate_command(device_id=device_id)
+            if cmd:
+                print(f"[WIFI RELAY] Dispatched gate open #{cmd['id']} to device '{device_id}'")
+                self._send_plain("OPEN", HTTPStatus.OK)
+            else:
+                self._send_plain("IDLE", HTTPStatus.OK)
+            return
+
+        if path == "/api/status":
+            if not self._require_auth():
+                return
+            qs = parse_qs(parsed.query)
+            check_live = qs.get("check", ["0"])[0] == "1"
+            cfg = whatsapp.get_meta_config()
+            meta_status = (
+                whatsapp.check_connection()
+                if check_live
+                else {
+                    "configured": bool(cfg["phone_id"] and cfg["token"]),
+                    "connected": None,
+                    "api_version": cfg["api_version"],
+                }
+            )
+            port = self.server.server_port
+            lan_ips = get_lan_ips()
+            self._send_json(
+                {
+                    "meta": meta_status,
+                    "relay": relay.get_relay_status(),
+                    "wifi_relay": db.get_wifi_relay_heartbeat(),
+                    "stats": db.get_stats(),
+                    "lan_url": f"http://{lan_ips[0]}:{port}",
+                    "lan_urls": [f"http://{ip}:{port}" for ip in lan_ips],
+                    "local_url": f"http://localhost:{port}",
+                    "webhook_verify_token": cfg["webhook_verify_token"],
+                }
+            )
+            return
+
+        if path == "/api/residents":
+            if not self._require_auth():
+                return
+            qs = parse_qs(parsed.query)
+            query = qs.get("q", [""])[0]
+            self._send_json({"residents": db.list_residents(query)})
+            return
+
+        if path == "/api/logs":
+            if not self._require_auth():
+                return
+            self._send_json({"logs": db.list_visitor_logs(limit=100)})
+            return
+
+        if path == "/api/voices":
+            if not self._require_auth():
+                return
+            self._send_json(
+                {
+                    "neural_available": tts.is_available(),
+                    "default_voice": tts.DEFAULT_VOICE_ID,
+                    "voices": tts.list_voices(),
+                }
+            )
+            return
+
+        self._send_json({"error": "Endpoint not found"}, HTTPStatus.NOT_FOUND)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        try:
+            body = self._read_json_body()
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/webhook":
+            raw_line = json.dumps(body)
+            print(f"[WEBHOOK POST] {raw_line[:800]}")
+            try:
+                with Path(__file__).with_name("webhook_debug.log").open("a", encoding="utf-8") as f:
+                    f.write(raw_line + "\n")
+            except OSError:
+                pass
+            actions = handle_incoming_webhook(body)
+            self._send_json({"received": True, "actions": actions}, HTTPStatus.OK)
+            return
+
+        if path == "/api/auth/login":
+            pin = get_admin_pin()
+            entered = str(body.get("pin") or "").strip()
+            if not pin or hmac.compare_digest(entered, pin):
+                cookie = f"sentinel_admin={_pin_cookie_token(pin)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+                self._send_json({"ok": True}, HTTPStatus.OK, {"Set-Cookie": cookie})
+            else:
+                self._send_json({"ok": False, "error": "Incorrect Admin PIN."}, HTTPStatus.UNAUTHORIZED)
+            return
+
+        if path == "/api/auth/logout":
+            self._send_json(
+                {"ok": True},
+                HTTPStatus.OK,
+                {"Set-Cookie": "sentinel_admin=; Path=/; HttpOnly; Max-Age=0"},
+            )
+            return
+
+        if path == "/api/tts":
+            if not self._require_auth():
+                return
+            text = (body.get("text") or "").strip()
+            voice = (body.get("voice") or tts.DEFAULT_VOICE_ID).strip()
+            rate = (body.get("rate") or "+0%").strip()
+            try:
+                mp3 = tts.synthesize_mp3(text=text, voice=voice, rate=rate)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(mp3)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(mp3)
+            return
+
+        if path == "/api/gate/open":
+            if not self._require_auth():
+                return
+            duration = float(body.get("duration") or 1.5)
+            duration = max(0.3, min(5.0, duration))
+            result = dispatch_gate_open(source="dashboard", duration=duration)
+            status_code = HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_GATEWAY
+            print(f"[GATE TEST] {result}")
+            self._send_json(result, status_code)
+            return
+
+        if path == "/api/kiosk/match":
+            if not self._require_auth():
+                return
+            spoken = (body.get("query") or "").strip().lower()
+            if not spoken:
+                self._send_json({"matched": None})
+                return
+            residents = db.list_residents()
+            # Normalize common spoken apartment words ("apartment 101", "apt 4b", "unit 101")
+            cleaned = re.sub(r"\b(apartment|apt|unit|room|number|visiting|for|see|seeing|mr|mrs|ms)\b", " ", spoken)
+            cleaned = re.sub(r"[^a-z0-9\s]", " ", cleaned)
+            tokens = [t for t in cleaned.split() if t]
+            best = None
+            best_score = 0
+            for r in residents:
+                full = f"{r['first_name']} {r['last_name']}".strip().lower()
+                apt = (r.get("apartment") or "").strip().lower()
+                score = 0
+                if apt and (apt == cleaned.strip() or apt in tokens or apt in spoken.replace(" ", "")):
+                    score += 10
+                if full and full in spoken:
+                    score += 10
+                for tok in tokens:
+                    if len(tok) >= 2:
+                        if tok in r["first_name"].lower():
+                            score += 5
+                        if r["last_name"] and tok in r["last_name"].lower():
+                            score += 4
+                        if apt and tok == apt:
+                            score += 8
+                if score > best_score:
+                    best_score = score
+                    best = r
+            self._send_json({"matched": best if best_score >= 4 else None})
+            return
+
+        if path == "/api/residents":
+            if not self._require_auth():
+                return
+            try:
+                resident = db.create_resident(body)
+                self._send_json({"resident": resident}, HTTPStatus.CREATED)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/alerts":
+            if not self._require_auth():
+                return
+            visitor_name = (body.get("visitor_name") or "").strip()
+            if not visitor_name:
+                self._send_json({"error": "Visitor name is required."}, HTTPStatus.BAD_REQUEST)
+                return
+
+            resident_id = body.get("resident_id")
+            resident = None
+            if resident_id is not None and str(resident_id).strip() != "":
+                try:
+                    resident = db.get_resident(int(resident_id))
+                except ValueError:
+                    self._send_json({"error": "Invalid resident_id."}, HTTPStatus.BAD_REQUEST)
+                    return
+                if not resident:
+                    self._send_json({"error": "Resident not found."}, HTTPStatus.NOT_FOUND)
+                    return
+
+            if resident:
+                resident_name = f"{resident['first_name']} {resident['last_name']}".strip()
+                apartment = resident.get("apartment", "")
+                recipient_phone = resident["phone"]
+            else:
+                resident_name = (body.get("resident_name") or "").strip() or "Resident"
+                apartment = (body.get("apartment") or "").strip()
+                recipient_phone = db.sanitize_phone(body.get("recipient_phone") or "")
+                if len(recipient_phone) < 10:
+                    self._send_json(
+                        {"error": "Select a resident or enter a valid WhatsApp number."},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+
+            mode = (body.get("mode") or "buttons").strip()
+            if mode not in {"buttons", "text", "template", "hello_world"}:
+                mode = "buttons"
+            template_name = (body.get("template_name") or "visitor_alert").strip()
+            language_code = (body.get("language_code") or "en_US").strip()
+            notes = (body.get("notes") or "").strip()
+
+            # Create log row first so its exact ID is embedded in Approve/Deny button payloads
+            pending_log = db.create_visitor_log(
+                {
+                    "visitor_name": visitor_name,
+                    "resident_id": resident["id"] if resident else None,
+                    "resident_name": resident_name,
+                    "apartment": apartment,
+                    "recipient_phone": recipient_phone,
+                    "message_mode": mode,
+                    "delivery_status": "sending",
+                    "gate_status": "awaiting_approval",
+                    "notes": notes,
+                }
+            )
+
+            result = whatsapp.send_visitor_alert(
+                recipient=recipient_phone,
+                visitor_name=visitor_name,
+                resident_name=resident_name,
+                apartment=apartment,
+                notes=notes,
+                mode=mode,
+                template_name=template_name,
+                language_code=language_code,
+                log_id=pending_log["id"],
+            )
+
+            log_entry = db.update_visitor_log_delivery(
+                log_id=pending_log["id"],
+                delivery_status="sent" if result.get("ok") else "failed",
+                gate_status="awaiting_approval" if result.get("ok") else "denied",
+                meta_message_id=result.get("message_id", ""),
+                error_detail=result.get("error", ""),
+            )
+
+            status_code = HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_GATEWAY
+            self._send_json({"result": result, "log": log_entry}, status_code)
+            return
+
+        self._send_json({"error": "Endpoint not found"}, HTTPStatus.NOT_FOUND)
+
+    def do_PUT(self) -> None:
+        if not self._require_auth():
+            return
+        parsed = urlparse(self.path)
+        match = re.fullmatch(r"/api/residents/(\d+)", parsed.path)
+        if not match:
+            self._send_json({"error": "Endpoint not found"}, HTTPStatus.NOT_FOUND)
+            return
+
+        try:
+            body = self._read_json_body()
+            updated = db.update_resident(int(match.group(1)), body)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if not updated:
+            self._send_json({"error": "Resident not found."}, HTTPStatus.NOT_FOUND)
+            return
+        self._send_json({"resident": updated})
+
+    def do_PATCH(self) -> None:
+        if not self._require_auth():
+            return
+        parsed = urlparse(self.path)
+        match = re.fullmatch(r"/api/logs/(\d+)/gate", parsed.path)
+        if not match:
+            self._send_json({"error": "Endpoint not found"}, HTTPStatus.NOT_FOUND)
+            return
+
+        try:
+            body = self._read_json_body()
+            gate_status = (body.get("gate_status") or "").strip()
+            updated = db.update_gate_status(int(match.group(1)), gate_status)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if not updated:
+            self._send_json({"error": "Log entry not found."}, HTTPStatus.NOT_FOUND)
+            return
+        relay_result = None
+        if gate_status == "approved":
+            relay_result = dispatch_gate_open(source=f"dashboard:log-{updated['id']}")
+            print(f"[GATE APPROVE] Log #{updated['id']} -> Relay: {relay_result}")
+        self._send_json({"log": updated, "relay": relay_result})
+
+    def do_DELETE(self) -> None:
+        if not self._require_auth():
+            return
+        parsed = urlparse(self.path)
+        match = re.fullmatch(r"/api/residents/(\d+)", parsed.path)
+        if not match:
+            self._send_json({"error": "Endpoint not found"}, HTTPStatus.NOT_FOUND)
+            return
+
+        deleted = db.delete_resident(int(match.group(1)))
+        if not deleted:
+            self._send_json({"error": "Resident not found."}, HTTPStatus.NOT_FOUND)
+            return
+        self._send_json({"deleted": True})
+
+
+def run_server(port: int = DEFAULT_PORT) -> None:
+    whatsapp.load_dotenv()
+    cfg = whatsapp.get_meta_config()
+    db.init_db(default_phone=cfg["default_recipient"])
+
+    server = ThreadingHTTPServer(("0.0.0.0", port), SentinelHandler)
+    lan_ips = get_lan_ips()
+    print("\n============================================")
+    print("      SENTINEL NEXUS — ADMIN DASHBOARD")
+    print("============================================")
+    print(f"  Mac browser:   http://localhost:{port}")
+    for ip in lan_ips:
+        print(f"  Phone (Wi-Fi): http://{ip}:{port}")
+    relay_info = relay.get_relay_status()
+    print(f"  Gate relay:    {relay_info['mode']} ({relay_info['target'] or 'not connected'})")
+    print(f"  Webhook path:  /webhook (verify token: {cfg['webhook_verify_token']})")
+    print("  Press Control + C to stop the server.")
+    print("============================================\n")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down Sentinel Nexus dashboard.")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    run_server()

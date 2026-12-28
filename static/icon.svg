@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#172033"/>
+    </linearGradient>
+    <linearGradient id="stroke" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <!-- Sentinel Nexus double-line geometric N -->
+  <path d="M24 102 V46 L86 102 V68" fill="none" stroke="url(#stroke)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M22 28 L86 86" fill="none" stroke="url(#stroke)" stroke-width="5.2" stroke-linecap="round"/>
+  <!-- Three-node AI network chevron -->
+  <path d="M74 26 L102 44 L74 62" fill="none" stroke="#f8fafc" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="74" cy="26" r="6.5" fill="#f8fafc"/>
+  <circle cx="102" cy="44" r="6.5" fill="#38bdf8"/>
+  <circle cx="74" cy="62" r="6.5" fill="#f8fafc"/>
+</svg>

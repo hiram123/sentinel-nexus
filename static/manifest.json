@@ -1,0 +1,23 @@
+{
+  "name": "Sentinel Nexus Admin",
+  "short_name": "Sentinel Nexus",
+  "description": "AI Security Solutions — Resident Directory & WhatsApp Visitor Gate Alerts",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    {
+      "src": "/icon.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg?v=2",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
