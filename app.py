@@ -374,6 +374,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
             self._send_json(
                 {
                     "meta": meta_status,
+                    "database": db.get_backend_info(),
                     "relay": relay.get_relay_status(),
                     "wifi_relay": db.get_wifi_relay_heartbeat(),
                     "stats": db.get_stats(),

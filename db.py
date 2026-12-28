@@ -1,4 +1,4 @@
-"""SQLite storage layer for Sentinel Nexus residents and visitor gate logs."""
+"""Dual-backend storage layer for Sentinel Nexus (PostgreSQL via DATABASE_URL, or local SQLite)."""
 
 from __future__ import annotations
 
@@ -21,20 +21,127 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
+def _get_postgres_url(db_path: Path | None = None) -> str:
+    """Return normalized PostgreSQL URL when DATABASE_URL is configured and no custom SQLite path was forced."""
+    if db_path is not None:
+        return ""
+    raw = os.getenv("DATABASE_URL", "").strip()
+    if raw.startswith("postgres://"):
+        return "postgresql://" + raw[len("postgres://") :]
+    if raw.startswith("postgresql://"):
+        return raw
+    return ""
+
+
+def get_backend_info(db_path: Path | None = None) -> dict[str, Any]:
+    pg_url = _get_postgres_url(db_path)
+    if pg_url:
+        return {"engine": "postgres", "persistent": True}
+    return {"engine": "sqlite", "persistent": False, "path": str(db_path or DB_PATH)}
+
+
+class _DBSession:
+    """Thin uniform wrapper over sqlite3 and psycopg connections."""
+
+    def __init__(self, conn: Any, is_pg: bool) -> None:
+        self._conn = conn
+        self.is_pg = is_pg
+
+    def __enter__(self) -> "_DBSession":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        try:
+            if exc_type is not None:
+                self._conn.rollback()
+        finally:
+            self._conn.close()
+
+    def _sql(self, query: str) -> str:
+        return query.replace("?", "%s") if self.is_pg else query
+
+    def execute(self, query: str, params: tuple[Any, ...] = ()) -> Any:
+        if self.is_pg:
+            cur = self._conn.cursor()
+            cur.execute(self._sql(query), params)
+            return cur
+        return self._conn.execute(query, params)
+
+    def fetchone(self, query: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
+        cur = self.execute(query, params)
+        row = cur.fetchone()
+        if self.is_pg:
+            cur.close()
+        return dict(row) if row is not None else None
+
+    def fetchall(self, query: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        cur = self.execute(query, params)
+        rows = cur.fetchall()
+        if self.is_pg:
+            cur.close()
+        return [dict(r) for r in rows]
+
+    def fetchval(self, query: str, params: tuple[Any, ...] = ()) -> Any:
+        cur = self.execute(query, params)
+        row = cur.fetchone()
+        if self.is_pg:
+            cur.close()
+        if row is None:
+            return None
+        if isinstance(row, dict):
+            return next(iter(row.values()))
+        return row[0]
+
+    def insert_and_fetch(
+        self, table: str, columns: list[str], values: tuple[Any, ...]
+    ) -> dict[str, Any]:
+        col_list = ", ".join(columns)
+        placeholders = ", ".join(["%s" if self.is_pg else "?"] * len(columns))
+        if self.is_pg:
+            cur = self._conn.cursor()
+            cur.execute(
+                f"INSERT INTO {table} ({col_list}) VALUES ({placeholders}) RETURNING *",
+                values,
+            )
+            row = cur.fetchone()
+            cur.close()
+            self._conn.commit()
+            return dict(row)
+        cur = self._conn.execute(
+            f"INSERT INTO {table} ({col_list}) VALUES ({placeholders})",
+            values,
+        )
+        self._conn.commit()
+        row = self._conn.execute(f"SELECT * FROM {table} WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return dict(row)
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+
+def get_connection(db_path: Path | None = None) -> _DBSession:
+    pg_url = _get_postgres_url(db_path)
+    if pg_url:
+        import psycopg  # type: ignore
+        from psycopg.rows import dict_row  # type: ignore
+
+        conn = psycopg.connect(pg_url, row_factory=dict_row, connect_timeout=10)
+        return _DBSession(conn, is_pg=True)
+
     conn = sqlite3.connect(str(db_path or DB_PATH))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    return _DBSession(conn, is_pg=False)
 
 
-def init_db(db_path: Path = DB_PATH, default_phone: str | None = None) -> None:
+def init_db(db_path: Path | None = None, default_phone: str | None = None) -> None:
     """Create tables if needed and seed one starter resident on a brand-new database."""
-    with get_connection(db_path) as conn:
-        conn.executescript(
-            """
+    with get_connection(db_path) as db:
+        id_col = "SERIAL PRIMARY KEY" if db.is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        statements = [
+            f"""
             CREATE TABLE IF NOT EXISTS residents (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_col},
                 first_name TEXT NOT NULL,
                 last_name TEXT NOT NULL DEFAULT '',
                 address TEXT NOT NULL DEFAULT '',
@@ -44,10 +151,11 @@ def init_db(db_path: Path = DB_PATH, default_phone: str | None = None) -> None:
                 notes TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
-            );
-
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS visitor_logs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_col},
                 visitor_name TEXT NOT NULL,
                 resident_id INTEGER REFERENCES residents(id) ON DELETE SET NULL,
                 resident_name TEXT NOT NULL,
@@ -60,36 +168,50 @@ def init_db(db_path: Path = DB_PATH, default_phone: str | None = None) -> None:
                 error_detail TEXT NOT NULL DEFAULT '',
                 notes TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
-            );
-
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS gate_commands (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_col},
                 source TEXT NOT NULL DEFAULT 'dashboard',
                 duration_ms INTEGER NOT NULL DEFAULT 1500,
                 status TEXT NOT NULL DEFAULT 'pending',
                 created_at TEXT NOT NULL,
                 dispatched_at TEXT NOT NULL DEFAULT ''
-            );
-
+            )
+            """,
+            """
             CREATE TABLE IF NOT EXISTS device_state (
                 device_id TEXT PRIMARY KEY,
                 last_seen TEXT NOT NULL
-            );
-            """
-        )
+            )
+            """,
+        ]
+        for stmt in statements:
+            cur = db.execute(stmt)
+            if db.is_pg:
+                cur.close()
+        db.commit()
 
-        count = conn.execute("SELECT COUNT(*) FROM residents").fetchone()[0]
-        if count == 0:
+        count = db.fetchval("SELECT COUNT(*) FROM residents") or 0
+        if int(count) == 0:
             seed_phone = sanitize_phone(
                 default_phone or os.getenv("DEFAULT_RECIPIENT", "17879090700")
             )
             now = _utc_now()
-            conn.execute(
-                """
-                INSERT INTO residents
-                    (first_name, last_name, address, apartment, phone, email, notes, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+            db.insert_and_fetch(
+                "residents",
+                [
+                    "first_name",
+                    "last_name",
+                    "address",
+                    "apartment",
+                    "phone",
+                    "email",
+                    "notes",
+                    "created_at",
+                    "updated_at",
+                ],
                 (
                     "Hiram",
                     "Carrasquillo",
@@ -102,19 +224,14 @@ def init_db(db_path: Path = DB_PATH, default_phone: str | None = None) -> None:
                     now,
                 ),
             )
-        conn.commit()
 
 
-def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
-    return dict(row) if row is not None else None
-
-
-def list_residents(search: str = "", db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+def list_residents(search: str = "", db_path: Path | None = None) -> list[dict[str, Any]]:
     query = search.strip().lower()
-    with get_connection(db_path) as conn:
+    with get_connection(db_path) as db:
         if query:
             like = f"%{query}%"
-            rows = conn.execute(
+            return db.fetchall(
                 """
                 SELECT * FROM residents
                 WHERE lower(first_name || ' ' || last_name) LIKE ?
@@ -125,21 +242,18 @@ def list_residents(search: str = "", db_path: Path = DB_PATH) -> list[dict[str, 
                 ORDER BY apartment ASC, first_name ASC, last_name ASC
                 """,
                 (like, like, like, like, like),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT * FROM residents ORDER BY apartment ASC, first_name ASC, last_name ASC"
-            ).fetchall()
-    return [dict(r) for r in rows]
+            )
+        return db.fetchall(
+            "SELECT * FROM residents ORDER BY apartment ASC, first_name ASC, last_name ASC"
+        )
 
 
-def get_resident(resident_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
-    with get_connection(db_path) as conn:
-        row = conn.execute("SELECT * FROM residents WHERE id = ?", (resident_id,)).fetchone()
-    return _row_to_dict(row)
+def get_resident(resident_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
+    with get_connection(db_path) as db:
+        return db.fetchone("SELECT * FROM residents WHERE id = ?", (resident_id,))
 
 
-def create_resident(data: dict[str, Any], db_path: Path = DB_PATH) -> dict[str, Any]:
+def create_resident(data: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
     first_name = (data.get("first_name") or "").strip()
     last_name = (data.get("last_name") or "").strip()
     address = (data.get("address") or "").strip()
@@ -154,22 +268,26 @@ def create_resident(data: dict[str, Any], db_path: Path = DB_PATH) -> dict[str, 
         raise ValueError("WhatsApp phone number must include country code and digits (e.g. 17875551234).")
 
     now = _utc_now()
-    with get_connection(db_path) as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO residents
-                (first_name, last_name, address, apartment, phone, email, notes, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+    with get_connection(db_path) as db:
+        return db.insert_and_fetch(
+            "residents",
+            [
+                "first_name",
+                "last_name",
+                "address",
+                "apartment",
+                "phone",
+                "email",
+                "notes",
+                "created_at",
+                "updated_at",
+            ],
             (first_name, last_name, address, apartment, phone, email, notes, now, now),
         )
-        conn.commit()
-        row = conn.execute("SELECT * FROM residents WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return dict(row)
 
 
 def update_resident(
-    resident_id: int, data: dict[str, Any], db_path: Path = DB_PATH
+    resident_id: int, data: dict[str, Any], db_path: Path | None = None
 ) -> dict[str, Any] | None:
     existing = get_resident(resident_id, db_path)
     if not existing:
@@ -189,8 +307,8 @@ def update_resident(
         raise ValueError("WhatsApp phone number must include country code and digits (e.g. 17875551234).")
 
     now = _utc_now()
-    with get_connection(db_path) as conn:
-        conn.execute(
+    with get_connection(db_path) as db:
+        cur = db.execute(
             """
             UPDATE residents
                SET first_name = ?,
@@ -205,29 +323,41 @@ def update_resident(
             """,
             (first_name, last_name, address, apartment, phone, email, notes, now, resident_id),
         )
-        conn.commit()
-        row = conn.execute("SELECT * FROM residents WHERE id = ?", (resident_id,)).fetchone()
-    return _row_to_dict(row)
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return db.fetchone("SELECT * FROM residents WHERE id = ?", (resident_id,))
 
 
-def delete_resident(resident_id: int, db_path: Path = DB_PATH) -> bool:
-    with get_connection(db_path) as conn:
-        cur = conn.execute("DELETE FROM residents WHERE id = ?", (resident_id,))
-        conn.commit()
-        return cur.rowcount > 0
+def delete_resident(resident_id: int, db_path: Path | None = None) -> bool:
+    with get_connection(db_path) as db:
+        cur = db.execute("DELETE FROM residents WHERE id = ?", (resident_id,))
+        deleted = cur.rowcount > 0
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return deleted
 
 
-def create_visitor_log(data: dict[str, Any], db_path: Path = DB_PATH) -> dict[str, Any]:
+def create_visitor_log(data: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
     now = _utc_now()
-    with get_connection(db_path) as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO visitor_logs (
-                visitor_name, resident_id, resident_name, apartment, recipient_phone,
-                message_mode, delivery_status, gate_status, meta_message_id,
-                error_detail, notes, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+    with get_connection(db_path) as db:
+        return db.insert_and_fetch(
+            "visitor_logs",
+            [
+                "visitor_name",
+                "resident_id",
+                "resident_name",
+                "apartment",
+                "recipient_phone",
+                "message_mode",
+                "delivery_status",
+                "gate_status",
+                "meta_message_id",
+                "error_detail",
+                "notes",
+                "created_at",
+            ],
             (
                 data["visitor_name"],
                 data.get("resident_id"),
@@ -243,23 +373,18 @@ def create_visitor_log(data: dict[str, Any], db_path: Path = DB_PATH) -> dict[st
                 now,
             ),
         )
-        conn.commit()
-        row = conn.execute("SELECT * FROM visitor_logs WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return dict(row)
 
 
-def list_visitor_logs(limit: int = 50, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
-    with get_connection(db_path) as conn:
-        rows = conn.execute(
+def list_visitor_logs(limit: int = 50, db_path: Path | None = None) -> list[dict[str, Any]]:
+    with get_connection(db_path) as db:
+        return db.fetchall(
             "SELECT * FROM visitor_logs ORDER BY id DESC LIMIT ?", (limit,)
-        ).fetchall()
-    return [dict(r) for r in rows]
+        )
 
 
 def get_visitor_log(log_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
-    with get_connection(db_path) as conn:
-        row = conn.execute("SELECT * FROM visitor_logs WHERE id = ?", (log_id,)).fetchone()
-    return _row_to_dict(row)
+    with get_connection(db_path) as db:
+        return db.fetchone("SELECT * FROM visitor_logs WHERE id = ?", (log_id,))
 
 
 def update_visitor_log_delivery(
@@ -268,10 +393,10 @@ def update_visitor_log_delivery(
     gate_status: str,
     meta_message_id: str = "",
     error_detail: str = "",
-    db_path: Path = DB_PATH,
+    db_path: Path | None = None,
 ) -> dict[str, Any] | None:
-    with get_connection(db_path) as conn:
-        conn.execute(
+    with get_connection(db_path) as db:
+        cur = db.execute(
             """
             UPDATE visitor_logs
                SET delivery_status = ?,
@@ -282,9 +407,10 @@ def update_visitor_log_delivery(
             """,
             (delivery_status, gate_status, meta_message_id, error_detail, log_id),
         )
-        conn.commit()
-        row = conn.execute("SELECT * FROM visitor_logs WHERE id = ?", (log_id,)).fetchone()
-    return _row_to_dict(row)
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return db.fetchone("SELECT * FROM visitor_logs WHERE id = ?", (log_id,))
 
 
 def find_latest_pending_log_by_phone(
@@ -293,8 +419,8 @@ def find_latest_pending_log_by_phone(
     clean = sanitize_phone(phone)
     if not clean:
         return None
-    with get_connection(db_path) as conn:
-        row = conn.execute(
+    with get_connection(db_path) as db:
+        return db.fetchone(
             """
             SELECT * FROM visitor_logs
              WHERE recipient_phone = ?
@@ -303,8 +429,7 @@ def find_latest_pending_log_by_phone(
              LIMIT 1
             """,
             (clean,),
-        ).fetchone()
-    return _row_to_dict(row)
+        )
 
 
 def update_gate_status(
@@ -312,27 +437,32 @@ def update_gate_status(
 ) -> dict[str, Any] | None:
     if gate_status not in {"awaiting_approval", "approved", "denied"}:
         raise ValueError("Invalid gate status.")
-    with get_connection(db_path) as conn:
-        cur = conn.execute(
+    with get_connection(db_path) as db:
+        cur = db.execute(
             "UPDATE visitor_logs SET gate_status = ? WHERE id = ?", (gate_status, log_id)
         )
-        conn.commit()
-        if cur.rowcount == 0:
+        updated = cur.rowcount
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        if updated == 0:
             return None
-        row = conn.execute("SELECT * FROM visitor_logs WHERE id = ?", (log_id,)).fetchone()
-    return _row_to_dict(row)
+        return db.fetchone("SELECT * FROM visitor_logs WHERE id = ?", (log_id,))
 
 
 def get_stats(db_path: Path | None = None) -> dict[str, int]:
-    with get_connection(db_path) as conn:
-        residents_total = conn.execute("SELECT COUNT(*) FROM residents").fetchone()[0]
-        alerts_total = conn.execute("SELECT COUNT(*) FROM visitor_logs").fetchone()[0]
-        alerts_sent = conn.execute(
-            "SELECT COUNT(*) FROM visitor_logs WHERE delivery_status = 'sent'"
-        ).fetchone()[0]
-        awaiting = conn.execute(
-            "SELECT COUNT(*) FROM visitor_logs WHERE gate_status = 'awaiting_approval'"
-        ).fetchone()[0]
+    with get_connection(db_path) as db:
+        residents_total = int(db.fetchval("SELECT COUNT(*) FROM residents") or 0)
+        alerts_total = int(db.fetchval("SELECT COUNT(*) FROM visitor_logs") or 0)
+        alerts_sent = int(
+            db.fetchval("SELECT COUNT(*) FROM visitor_logs WHERE delivery_status = 'sent'") or 0
+        )
+        awaiting = int(
+            db.fetchval(
+                "SELECT COUNT(*) FROM visitor_logs WHERE gate_status = 'awaiting_approval'"
+            )
+            or 0
+        )
     return {
         "residents": residents_total,
         "alerts_total": alerts_total,
@@ -344,21 +474,14 @@ def get_stats(db_path: Path | None = None) -> dict[str, int]:
 def enqueue_gate_open(
     source: str = "dashboard", duration_ms: int = 1500, db_path: Path | None = None
 ) -> dict[str, Any]:
-    """Queue a gate open command for standalone Wi-Fi ESP-01 relay polling."""
+    """Queue a gate open command for Mac bridge or standalone Wi-Fi ESP-01 relay polling."""
     now = _utc_now()
-    with get_connection(db_path) as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO gate_commands (source, duration_ms, status, created_at)
-            VALUES (?, ?, 'pending', ?)
-            """,
-            (source, int(duration_ms), now),
+    with get_connection(db_path) as db:
+        return db.insert_and_fetch(
+            "gate_commands",
+            ["source", "duration_ms", "status", "created_at"],
+            (source, int(duration_ms), "pending", now),
         )
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM gate_commands WHERE id = ?", (cur.lastrowid,)
-        ).fetchone()
-    return dict(row)
 
 
 def claim_next_gate_command(
@@ -366,49 +489,61 @@ def claim_next_gate_command(
 ) -> dict[str, Any] | None:
     """Record device heartbeat and atomically claim the oldest pending gate open command."""
     now = _utc_now()
-    with get_connection(db_path) as conn:
-        conn.execute(
+    with get_connection(db_path) as db:
+        cur = db.execute(
             """
             INSERT INTO device_state (device_id, last_seen) VALUES (?, ?)
             ON CONFLICT(device_id) DO UPDATE SET last_seen = excluded.last_seen
             """,
             (device_id, now),
         )
-        row = conn.execute(
+        if db.is_pg:
+            cur.close()
+        row = db.fetchone(
             """
             SELECT * FROM gate_commands
              WHERE status = 'pending'
              ORDER BY id ASC
              LIMIT 1
             """
-        ).fetchone()
+        )
         if not row:
-            conn.commit()
+            db.commit()
             return None
-        conn.execute(
+        cur2 = db.execute(
             "UPDATE gate_commands SET status = 'dispatched', dispatched_at = ? WHERE id = ?",
             (now, row["id"]),
         )
-        conn.commit()
-        updated = conn.execute(
-            "SELECT * FROM gate_commands WHERE id = ?", (row["id"],)
-        ).fetchone()
-    return _row_to_dict(updated)
+        if db.is_pg:
+            cur2.close()
+        db.commit()
+        return db.fetchone("SELECT * FROM gate_commands WHERE id = ?", (row["id"],))
 
 
 def get_wifi_relay_heartbeat(
-    device_id: str = "esp01-main", db_path: Path | None = None
+    device_id: str | None = None, db_path: Path | None = None
 ) -> dict[str, Any]:
-    """Return whether a standalone Wi-Fi relay polled within the last 15 seconds."""
-    with get_connection(db_path) as conn:
-        row = conn.execute(
-            "SELECT last_seen FROM device_state WHERE device_id = ?", (device_id,)
-        ).fetchone()
+    """Return whether any cloud-polling gate relay (ESP-01 or Mac bridge) polled within 15 seconds."""
+    with get_connection(db_path) as db:
+        if device_id:
+            row = db.fetchone(
+                "SELECT device_id, last_seen FROM device_state WHERE device_id = ?",
+                (device_id,),
+            )
+        else:
+            row = db.fetchone(
+                "SELECT device_id, last_seen FROM device_state ORDER BY last_seen DESC LIMIT 1"
+            )
     if not row:
-        return {"online": False, "last_seen": ""}
+        return {"online": False, "last_seen": "", "device_id": ""}
     try:
         seen_dt = datetime.fromisoformat(row["last_seen"])
         age = (datetime.now(timezone.utc) - seen_dt).total_seconds()
-        return {"online": age <= 15, "last_seen": row["last_seen"], "age_seconds": round(age, 1)}
+        return {
+            "online": age <= 15,
+            "last_seen": row["last_seen"],
+            "device_id": row["device_id"],
+            "age_seconds": round(age, 1),
+        }
     except Exception:
-        return {"online": False, "last_seen": row["last_seen"]}
+        return {"online": False, "last_seen": row["last_seen"], "device_id": row.get("device_id", "")}
