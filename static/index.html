@@ -1358,7 +1358,7 @@
         askResident: (visitor) => `Gracias, ${visitor}. ¿A quién visita, o número de apartamento?`,
         retryResident: "No encontré ese residente. Diga el nombre o apartamento otra vez.",
         residentFailed: "No encontré al residente. Por favor espere a seguridad.",
-        askPlate: (resName, apt) => `Visita a ${resName}${apt ? ", apartamento " + apt : ""}. Diga su tablilla, o diga caminando.`,
+        askPlate: (resName, apt) => `Visita a ${resName}${apt ? ", apartamento " + apt : ""}. Diga su número de tablilla.`,
         plateFailed: "No pude confirmar su tablilla. Toque iniciar para intentar de nuevo.",
         sending: (resName) => `Enviando alerta por WhatsApp a ${resName}. Espere un momento.`,
         sendError: "Hubo un problema alertando al residente. Espere a seguridad.",
@@ -1420,21 +1420,42 @@
       playChime("listen");
     });
 
+    let speakSeq = 0;
+    let activeTtsAbort = null;
+    let activeAudioResolve = null;
+
     function stopActiveAudio() {
-      if (activeAudioEl) {
-        try {
-          activeAudioEl.pause();
-          activeAudioEl.src = "";
-        } catch (_) {}
-        activeAudioEl = null;
+      speakSeq += 1;
+      if (activeTtsAbort) {
+        try { activeTtsAbort.abort(); } catch (_) {}
+        activeTtsAbort = null;
       }
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      if (activeAudioEl) {
+        const el = activeAudioEl;
+        activeAudioEl = null;
+        try {
+          el.onended = null;
+          el.onerror = null;
+          el.pause();
+          el.removeAttribute("src");
+          el.load();
+        } catch (_) {}
+      }
+      if (activeAudioResolve) {
+        const done = activeAudioResolve;
+        activeAudioResolve = null;
+        done();
+      }
+      analyser = null;
+      if ("speechSynthesis" in window) {
+        try { window.speechSynthesis.cancel(); } catch (_) {}
+      }
     }
 
-    function speakBrowserFallback(text) {
+    function speakBrowserFallback(text, seq) {
       return new Promise((resolve) => {
-        if (!("speechSynthesis" in window)) {
-          setTimeout(resolve, 600);
+        if (seq !== speakSeq || !("speechSynthesis" in window)) {
+          resolve();
           return;
         }
         window.speechSynthesis.cancel();
@@ -1451,17 +1472,24 @@
       });
     }
 
-    async function speakNeural(text, voiceId) {
+    async function speakNeural(text, voiceId, seq) {
+      const controller = new AbortController();
+      activeTtsAbort = controller;
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, voice: voiceId, rate: "+12%" }),
+        signal: controller.signal,
       });
+      if (activeTtsAbort === controller) activeTtsAbort = null;
+      if (seq !== speakSeq) return;
       if (!res.ok) throw new Error("Neural TTS unavailable");
       const blob = await res.blob();
+      if (seq !== speakSeq) return;
       const url = URL.createObjectURL(blob);
 
       return new Promise((resolve, reject) => {
+        if (seq !== speakSeq) { URL.revokeObjectURL(url); resolve(); return; }
         const audio = new Audio(url);
         activeAudioEl = audio;
         try {
@@ -1477,14 +1505,35 @@
           }
         } catch (_) {}
 
+        let settled = false;
         const cleanup = () => {
           URL.revokeObjectURL(url);
           analyser = null;
           if (activeAudioEl === audio) activeAudioEl = null;
+          if (activeAudioResolve === finishClean) activeAudioResolve = null;
         };
-        audio.onended = () => { cleanup(); resolve(); };
-        audio.onerror = () => { cleanup(); reject(new Error("Audio playback failed")); };
-        audio.play().catch((err) => { cleanup(); reject(err); });
+        const finishClean = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve();
+        };
+        activeAudioResolve = finishClean;
+        audio.onended = finishClean;
+        audio.onerror = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (seq !== speakSeq) resolve();
+          else reject(new Error("Audio playback failed"));
+        };
+        audio.play().catch((err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (seq !== speakSeq) resolve();
+          else reject(err);
+        });
       });
     }
 
@@ -1505,6 +1554,7 @@
 
     async function speakText(text) {
       stopActiveAudio();
+      const mySeq = speakSeq;
       document.getElementById("kioskPrompt").textContent = text;
       addKioskLine("ai", text);
       setOrb("speaking", "SPEAKING");
@@ -1512,15 +1562,18 @@
       const selVal = document.getElementById("kioskVoiceSelect")?.value || "";
       if (selVal.startsWith("neural:")) {
         try {
-          await speakNeural(text, selVal.slice(7));
-          if (!kioskActive) setOrb("", "READY");
+          await speakNeural(text, selVal.slice(7), mySeq);
+          if (mySeq === speakSeq && !kioskActive) setOrb("", "READY");
           return;
         } catch (_) {
+          if (mySeq !== speakSeq) return;
           // Fall back smoothly to browser speech if offline
         }
       }
-      await speakBrowserFallback(text);
-      if (!kioskActive) setOrb("", "READY");
+      if (mySeq === speakSeq) {
+        await speakBrowserFallback(text, mySeq);
+        if (mySeq === speakSeq && !kioskActive) setOrb("", "READY");
+      }
     }
 
     function listenOnce(options = {}) {
@@ -1711,22 +1764,7 @@
         document.getElementById("kResident").textContent = matchedResident.apartment
           ? `${resName} (Apt ${matchedResident.apartment})`
           : resName;
-
-        const plate = await askAndConfirm(
-          tKiosk().askPlate(resName, matchedResident.apartment),
-          "kPlate",
-          (raw) => {
-            const clean = raw.trim();
-            if (/walk|caminando|pie/i.test(clean)) return tKiosk().walkingWord;
-            return clean.replace(/[^a-zA-Z0-9]/g, "").toUpperCase() || clean.toUpperCase();
-          },
-          true
-        );
-        if (!kioskActive || !plate) {
-          if (kioskActive) await speakText(tKiosk().plateFailed);
-          stopKiosk();
-          return;
-        }
+        document.getElementById("kPlate").textContent = "Auto-Scan (Camera)";
 
         await speakText(tKiosk().sending(resName));
         if (!kioskActive) return;
@@ -1738,7 +1776,7 @@
           body: JSON.stringify({
             resident_id: matchedResident.id,
             visitor_name: visitor,
-            notes: `Plate: ${plate}`,
+            notes: "",
             mode: "buttons",
           }),
         });

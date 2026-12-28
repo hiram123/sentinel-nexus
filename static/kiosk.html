@@ -132,8 +132,10 @@
     .ai-orb {
       position: relative;
       z-index: 2;
-      width: 116px;
-      height: 116px;
+      width: 126px;
+      height: 126px;
+      padding: 0 10px;
+      overflow: hidden;
       border-radius: 50%;
       background: radial-gradient(circle at 50% 35%, #0c2748 0%, #051326 68%, #020916 100%);
       border: 3px solid #38e8ff;
@@ -172,9 +174,12 @@
     .orb-bars span:nth-child(5) { height: 8px; }
 
     .orb-label {
-      font-size: 0.92rem;
+      font-size: 0.72rem;
       font-weight: 800;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.06em;
+      line-height: 1.1;
+      max-width: 100%;
+      text-align: center;
       color: #ffffff;
       text-transform: uppercase;
     }
@@ -574,8 +579,9 @@
 
     @media (max-width: 440px) {
       .hud-frame { padding: 22px 16px 18px; gap: 12px; }
-      .hero-stage { height: 132px; }
-      .ai-orb { width: 104px; height: 104px; }
+      .hero-stage { height: 136px; }
+      .ai-orb { width: 114px; height: 114px; padding: 0 8px; }
+      .orb-label { font-size: 0.65rem; letter-spacing: 0.04em; }
       .footer-wordmark .title { font-size: 1rem; letter-spacing: 0.12em; }
     }
   </style>
@@ -728,10 +734,14 @@
 
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     let kioskActive = false;
+    let kioskRunId = 0;
     let activeRecognition = null;
     let kioskPendingLogId = null;
     let audioCtx = null;
     let activeAudioEl = null;
+    let activeAudioResolve = null;
+    let activeTtsAbort = null;
+    let speakSeq = 0;
     let analyser = null;
     let visualState = "idle"; // idle | speaking | listening | awaiting | approved | denied
 
@@ -762,7 +772,8 @@
         residentFailed: "Could not match a resident. Please wait for security.",
         askPlate: (r, apt) => `Visiting ${r}${apt ? ", apartment " + apt : ""}. License plate number, or say walking.`,
         plateFailed: "Could not confirm your plate. Tap Start to try again.",
-        sending: (r) => `Alerting ${r} on WhatsApp now. Please wait.`,
+        sending: (r, apt) => `Visiting ${r}${apt ? ", apartment " + apt : ""}. Alerting ${r} on WhatsApp now. Please wait.`,
+        cameraAuto: "Auto-Scan (Camera)",
         awaitingMsg: (r) => `Awaiting WhatsApp approval from ${r}...`,
         sendError: "Problem alerting the resident. Please wait for security.",
         approvedSpeak: (v) => `Access approved for ${v}. Opening the gate now. Welcome!`,
@@ -795,9 +806,10 @@
         askResident: (v) => `Gracias, ${v}. ¿A quién visita, o número de apartamento?`,
         retryResident: "No encontré ese residente. Diga el nombre o apartamento otra vez.",
         residentFailed: "No encontré al residente. Por favor espere a seguridad.",
-        askPlate: (r, apt) => `Visita a ${r}${apt ? ", apartamento " + apt : ""}. Diga su tablilla, o diga caminando.`,
+        askPlate: (r, apt) => `Visita a ${r}${apt ? ", apartamento " + apt : ""}. Diga su número de tablilla.`,
         plateFailed: "No pude confirmar su tablilla. Toque iniciar para intentar de nuevo.",
-        sending: (r) => `Enviando alerta por WhatsApp a ${r}. Espere un momento.`,
+        sending: (r, apt) => `Visita a ${r}${apt ? ", apartamento " + apt : ""}. Enviando alerta por WhatsApp ahora. Espere un momento.`,
+        cameraAuto: "Cámara Automática",
         awaitingMsg: (r) => `Esperando aprobación de ${r}...`,
         sendError: "Hubo un problema alertando al residente. Espere a seguridad.",
         approvedSpeak: (v) => `Acceso aprobado para ${v}. Abriendo el portón ahora. ¡Bienvenido!`,
@@ -994,17 +1006,36 @@
     }
 
     function stopActiveAudio() {
+      speakSeq += 1;
+      if (activeTtsAbort) {
+        try { activeTtsAbort.abort(); } catch (_) {}
+        activeTtsAbort = null;
+      }
       if (activeAudioEl) {
-        try { activeAudioEl.pause(); activeAudioEl.src = ""; } catch (_) {}
+        const el = activeAudioEl;
         activeAudioEl = null;
+        try {
+          el.onended = null;
+          el.onerror = null;
+          el.pause();
+          el.removeAttribute("src");
+          el.load();
+        } catch (_) {}
+      }
+      if (activeAudioResolve) {
+        const done = activeAudioResolve;
+        activeAudioResolve = null;
+        done();
       }
       analyser = null;
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      if ("speechSynthesis" in window) {
+        try { window.speechSynthesis.cancel(); } catch (_) {}
+      }
     }
 
-    function speakBrowserFallback(text) {
+    function speakBrowserFallback(text, seq) {
       return new Promise((resolve) => {
-        if (!("speechSynthesis" in window)) { setTimeout(resolve, 600); return; }
+        if (seq !== speakSeq || !("speechSynthesis" in window)) { resolve(); return; }
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(text);
         u.lang = S().recLang;
@@ -1014,16 +1045,23 @@
       });
     }
 
-    async function speakNeural(text) {
+    async function speakNeural(text, seq) {
+      const controller = new AbortController();
+      activeTtsAbort = controller;
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, voice: S().voiceId, rate: "+12%" }),
+        signal: controller.signal,
       });
+      if (activeTtsAbort === controller) activeTtsAbort = null;
+      if (seq !== speakSeq) return;
       if (!res.ok) throw new Error("TTS failed");
       const blob = await res.blob();
+      if (seq !== speakSeq) return;
       const url = URL.createObjectURL(blob);
       return new Promise((resolve, reject) => {
+        if (seq !== speakSeq) { URL.revokeObjectURL(url); resolve(); return; }
         const audio = new Audio(url);
         activeAudioEl = audio;
         try {
@@ -1038,25 +1076,49 @@
             analyser = node;
           }
         } catch (_) {}
+        let settled = false;
         const cleanup = () => {
           URL.revokeObjectURL(url);
           analyser = null;
           if (activeAudioEl === audio) activeAudioEl = null;
+          if (activeAudioResolve === finishClean) activeAudioResolve = null;
         };
-        audio.onended = () => { cleanup(); resolve(); };
-        audio.onerror = () => { cleanup(); reject(new Error("Audio error")); };
-        audio.play().catch((err) => { cleanup(); reject(err); });
+        const finishClean = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve();
+        };
+        activeAudioResolve = finishClean;
+        audio.onended = finishClean;
+        audio.onerror = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (seq !== speakSeq) resolve();
+          else reject(new Error("Audio error"));
+        };
+        audio.play().catch((err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (seq !== speakSeq) resolve();
+          else reject(err);
+        });
       });
     }
 
     async function speakText(text) {
       stopActiveAudio();
+      const mySeq = speakSeq;
       document.getElementById("kioskPrompt").textContent = text;
       setVisual("speaking", S().speaking, text);
       try {
-        await speakNeural(text);
+        await speakNeural(text, mySeq);
       } catch (_) {
-        await speakBrowserFallback(text);
+        if (mySeq === speakSeq) {
+          await speakBrowserFallback(text, mySeq);
+        }
       }
     }
 
@@ -1149,6 +1211,7 @@
     }
 
     function stopKiosk(resetText = true) {
+      kioskRunId += 1;
       kioskActive = false;
       kioskPendingLogId = null;
       stopActiveAudio();
@@ -1165,10 +1228,12 @@
     }
 
     async function startKioskFlow() {
+      stopKiosk(false);
+      const myRun = ++kioskRunId;
       showError("");
       setField("kVisitor", "rowVisitor", "—");
       setField("kResident", "rowResident", "—");
-      setField("kPlate", "rowPlate", "—");
+      setField("kPlate", "rowPlate", S().cameraAuto);
       kioskActive = true;
       kioskPendingLogId = null;
       document.getElementById("startBtn").classList.add("active");
@@ -1186,21 +1251,23 @@
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           stream.getTracks().forEach((t) => t.stop());
         }
+        if (!kioskActive || myRun !== kioskRunId) return;
 
         const visitor = await askAndConfirm(S().askName, "kVisitor", "rowVisitor");
-        if (!kioskActive || !visitor) {
-          if (kioskActive) await speakText(S().nameFailed);
+        if (!kioskActive || myRun !== kioskRunId) return;
+        if (!visitor) {
+          await speakText(S().nameFailed);
           stopKiosk();
           return;
         }
 
         let matched = null;
-        for (let attempt = 0; attempt < 3 && kioskActive && !matched; attempt++) {
+        for (let attempt = 0; attempt < 3 && kioskActive && myRun === kioskRunId && !matched; attempt++) {
           const who = await askAndListen(
             attempt === 0 ? S().askResident(visitor) : S().retryResident,
             1
           );
-          if (!kioskActive || !who) { stopKiosk(); return; }
+          if (!kioskActive || myRun !== kioskRunId || !who) { stopKiosk(); return; }
           const res = await fetch("/api/kiosk/match", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1209,6 +1276,7 @@
           const data = await res.json();
           matched = data.matched || null;
         }
+        if (!kioskActive || myRun !== kioskRunId) return;
         if (!matched) {
           await speakText(S().residentFailed);
           stopKiosk();
@@ -1217,26 +1285,10 @@
 
         const resName = `${matched.first_name} ${matched.last_name}`.trim();
         setField("kResident", "rowResident", matched.apartment ? `${resName} (Apt ${matched.apartment})` : resName);
+        setField("kPlate", "rowPlate", S().cameraAuto);
 
-        const plate = await askAndConfirm(
-          S().askPlate(resName, matched.apartment),
-          "kPlate",
-          "rowPlate",
-          (raw) => {
-            const clean = raw.trim();
-            if (/walk|caminando|pie/i.test(clean)) return S().walkingWord;
-            return clean.replace(/[^a-zA-Z0-9]/g, "").toUpperCase() || clean.toUpperCase();
-          },
-          true
-        );
-        if (!kioskActive || !plate) {
-          if (kioskActive) await speakText(S().plateFailed);
-          stopKiosk();
-          return;
-        }
-
-        await speakText(S().sending(resName));
-        if (!kioskActive) return;
+        await speakText(S().sending(resName, matched.apartment));
+        if (!kioskActive || myRun !== kioskRunId) return;
 
         const alertRes = await fetch("/api/kiosk/checkin", {
           method: "POST",
@@ -1244,10 +1296,11 @@
           body: JSON.stringify({
             resident_id: matched.id,
             visitor_name: visitor,
-            notes: `Plate: ${plate}`,
+            notes: "",
           }),
         });
         const alertData = await alertRes.json();
+        if (myRun !== kioskRunId) return;
         if (alertRes.ok && alertData.ok) {
           kioskPendingLogId = alertData.log_id;
           setVisual("awaiting", S().awaiting, S().awaitingMsg(resName));
@@ -1258,6 +1311,7 @@
           stopKiosk();
         }
       } catch (err) {
+        if (myRun !== kioskRunId) return;
         showError(err.message || "Voice check-in error.");
         stopKiosk();
       }
