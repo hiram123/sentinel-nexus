@@ -650,7 +650,7 @@
         </svg>
       </div>
 
-      <!-- VISITOR / RESIDENT / LICENSE PLATE CARDS -->
+      <!-- VISITOR / RESIDENT CARDS -->
       <div class="info-stack">
         <div class="info-row" id="rowVisitor">
           <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -674,21 +674,6 @@
           <div class="info-text">
             <div class="info-label" id="lblResident">RESIDENT / APT</div>
             <div class="info-val" id="kResident">—</div>
-          </div>
-        </div>
-
-        <div class="info-row" id="rowPlate">
-          <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M5 11l2-5h10l2 5"></path>
-            <rect x="3" y="11" width="18" height="7" rx="2"></rect>
-            <circle cx="7.5" cy="14.5" r="1"></circle>
-            <circle cx="16.5" cy="14.5" r="1"></circle>
-            <path d="M5 18v2M19 18v2"></path>
-          </svg>
-          <span class="info-div"></span>
-          <div class="info-text">
-            <div class="info-label" id="lblPlate">LICENSE PLATE</div>
-            <div class="info-val" id="kPlate">—</div>
           </div>
         </div>
       </div>
@@ -829,7 +814,6 @@
       const s = S();
       document.getElementById("lblVisitor").textContent = s.lblVisitor;
       document.getElementById("lblResident").textContent = s.lblResident;
-      document.getElementById("lblPlate").textContent = s.lblPlate;
       if (!kioskActive && !kioskPendingLogId) {
         document.getElementById("kioskPrompt").innerHTML = s.introHtml;
         document.getElementById("orbLabel").textContent = s.ready;
@@ -1233,7 +1217,6 @@
       showError("");
       setField("kVisitor", "rowVisitor", "—");
       setField("kResident", "rowResident", "—");
-      setField("kPlate", "rowPlate", S().cameraAuto);
       kioskActive = true;
       kioskPendingLogId = null;
       document.getElementById("startBtn").classList.add("active");
@@ -1285,7 +1268,6 @@
 
         const resName = `${matched.first_name} ${matched.last_name}`.trim();
         setField("kResident", "rowResident", matched.apartment ? `${resName} (Apt ${matched.apartment})` : resName);
-        setField("kPlate", "rowPlate", S().cameraAuto);
 
         await speakText(S().sending(resName, matched.apartment));
         if (!kioskActive || myRun !== kioskRunId) return;
