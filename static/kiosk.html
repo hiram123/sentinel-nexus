@@ -1,0 +1,1304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#030812" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Sentinel Nexus" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg?v=2" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon.png?v=2" />
+  <title>Sentinel Nexus — AI Gate Check-In</title>
+  <style>
+    :root {
+      --bg: #020712;
+      --panel: #040c1a;
+      --cyan: #00d4ff;
+      --cyan-soft: rgba(0, 212, 255, 0.28);
+      --magenta: #d946ef;
+      --emerald: #22c55e;
+      --danger: #ef4444;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html {
+      width: 100%;
+      min-height: 100%;
+    }
+
+    body {
+      width: 100%;
+      min-height: 100vh;
+      min-height: 100dvh;
+      background:
+        radial-gradient(ellipse at 50% 0%, rgba(0, 140, 255, 0.22), transparent 55%),
+        radial-gradient(ellipse at 50% 100%, rgba(0, 140, 255, 0.18), transparent 50%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      overflow-x: hidden;
+    }
+
+    /* Futuristic chamfered HUD shell matching mockup */
+    .hud-outer {
+      position: relative;
+      width: 100%;
+      max-width: 500px;
+      flex-shrink: 0;
+      padding: 2px;
+      background: linear-gradient(180deg, rgba(0, 212, 255, 0.85), rgba(0, 120, 255, 0.35) 50%, rgba(0, 212, 255, 0.85));
+      clip-path: polygon(
+        34px 0%, calc(100% - 34px) 0%,
+        100% 34px, 100% calc(100% - 34px),
+        calc(100% - 34px) 100%, 34px 100%,
+        0% calc(100% - 34px), 0% 34px
+      );
+      box-shadow: 0 0 42px rgba(0, 174, 255, 0.25);
+    }
+
+    .hud-frame {
+      position: relative;
+      width: 100%;
+      background:
+        radial-gradient(circle at 50% 14%, rgba(0, 180, 255, 0.14), transparent 46%),
+        linear-gradient(180deg, #040d1d 0%, #020814 55%, #040c1b 100%);
+      clip-path: polygon(
+        33px 0%, calc(100% - 33px) 0%,
+        100% 33px, 100% calc(100% - 33px),
+        calc(100% - 33px) 100%, 33px 100%,
+        0% calc(100% - 33px), 0% 33px
+      );
+      padding: 28px 24px 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    /* Glowing side & top/bottom accent bars */
+    .hud-bar {
+      position: absolute;
+      background: #38e8ff;
+      box-shadow: 0 0 14px #00d4ff, 0 0 28px rgba(0, 212, 255, 0.7);
+      border-radius: 99px;
+      pointer-events: none;
+    }
+    .hud-bar.top    { top: 0; left: 50%; transform: translateX(-50%); width: 110px; height: 4px; }
+    .hud-bar.bottom { bottom: 0; left: 50%; transform: translateX(-50%); width: 110px; height: 4px; }
+    .hud-bar.left   { left: 0; top: 24%; width: 4px; height: 96px; }
+    .hud-bar.right  { right: 0; top: 24%; width: 4px; height: 96px; }
+
+    /* Hero wave + center orb */
+    .hero-stage {
+      position: relative;
+      width: 100%;
+      height: 148px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 2px;
+    }
+
+    #waveCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    .bracket {
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      border-color: rgba(0, 212, 255, 0.7);
+      border-style: solid;
+      pointer-events: none;
+    }
+    .bracket.tl { top: 18px; left: 14px; border-width: 2px 0 0 2px; border-top-left-radius: 6px; }
+    .bracket.tr { top: 18px; right: 14px; border-width: 2px 2px 0 0; border-top-right-radius: 6px; }
+    .bracket.bl { bottom: 26px; left: 14px; border-width: 0 0 2px 2px; border-bottom-left-radius: 6px; }
+    .bracket.br { bottom: 26px; right: 14px; border-width: 0 2px 2px 0; border-bottom-right-radius: 6px; }
+
+    .ai-orb {
+      position: relative;
+      z-index: 2;
+      width: 116px;
+      height: 116px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 35%, #0c2748 0%, #051326 68%, #020916 100%);
+      border: 3px solid #38e8ff;
+      box-shadow:
+        0 0 20px rgba(0, 212, 255, 0.85),
+        0 0 46px rgba(0, 145, 255, 0.45),
+        inset 0 0 22px rgba(0, 212, 255, 0.35);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: border-color 0.25s, box-shadow 0.25s, transform 0.25s;
+    }
+
+    .orb-bars {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      height: 22px;
+    }
+
+    .orb-bars span {
+      display: block;
+      width: 3.5px;
+      border-radius: 99px;
+      background: #ffffff;
+      box-shadow: 0 0 8px rgba(255, 255, 255, 0.8);
+      transition: height 0.15s ease;
+    }
+    .orb-bars span:nth-child(1) { height: 8px; }
+    .orb-bars span:nth-child(2) { height: 15px; }
+    .orb-bars span:nth-child(3) { height: 22px; }
+    .orb-bars span:nth-child(4) { height: 15px; }
+    .orb-bars span:nth-child(5) { height: 8px; }
+
+    .orb-label {
+      font-size: 0.92rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      color: #ffffff;
+      text-transform: uppercase;
+    }
+
+    .ai-orb.speaking {
+      animation: orbSpeak 1.1s infinite ease-in-out;
+    }
+    .ai-orb.speaking .orb-bars span {
+      animation: eqBounce 0.55s infinite alternate ease-in-out;
+    }
+    .ai-orb.speaking .orb-bars span:nth-child(2) { animation-delay: 0.12s; }
+    .ai-orb.speaking .orb-bars span:nth-child(3) { animation-delay: 0.22s; }
+    .ai-orb.speaking .orb-bars span:nth-child(4) { animation-delay: 0.08s; }
+    .ai-orb.speaking .orb-bars span:nth-child(5) { animation-delay: 0.18s; }
+
+    .ai-orb.listening {
+      border-color: #34d399;
+      box-shadow:
+        0 0 24px rgba(16, 185, 129, 0.9),
+        0 0 54px rgba(0, 212, 255, 0.45),
+        inset 0 0 24px rgba(16, 185, 129, 0.4);
+      animation: orbListen 0.95s infinite ease-in-out;
+    }
+
+    .ai-orb.approved {
+      border-color: #22c55e;
+      box-shadow: 0 0 28px rgba(34, 197, 94, 0.95), 0 0 60px rgba(34, 197, 94, 0.55);
+    }
+
+    .ai-orb.denied {
+      border-color: #ef4444;
+      box-shadow: 0 0 28px rgba(239, 68, 68, 0.95), 0 0 60px rgba(239, 68, 68, 0.45);
+    }
+
+    @keyframes orbSpeak {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.05); }
+    }
+    @keyframes orbListen {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.07); }
+    }
+    @keyframes eqBounce {
+      0% { transform: scaleY(0.45); }
+      100% { transform: scaleY(1.15); }
+    }
+
+    /* Dot spectrum pill */
+    .dot-pill {
+      width: 100%;
+      max-width: 390px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(56, 189, 248, 0.65);
+      background: rgba(3, 12, 26, 0.78);
+      box-shadow: inset 0 0 12px rgba(0, 180, 255, 0.16);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    .led-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: rgba(56, 189, 248, 0.4);
+      transition: background 0.12s, box-shadow 0.12s, transform 0.12s;
+    }
+
+    .led-dot.lit {
+      background: #ffffff;
+      box-shadow: 0 0 8px #38e8ff, 0 0 14px rgba(0, 212, 255, 0.9);
+      transform: scale(1.18);
+    }
+
+    .led-dot.lit-green {
+      background: #a7f3d0;
+      box-shadow: 0 0 9px #10b981, 0 0 16px rgba(16, 185, 129, 0.9);
+      transform: scale(1.22);
+    }
+
+    /* Instruction copy */
+    .intro-copy {
+      text-align: center;
+      font-size: 0.93rem;
+      line-height: 1.45;
+      color: #e2e8f0;
+      width: 100%;
+      max-width: 390px;
+      height: 4.5em;
+      overflow: hidden;
+    }
+
+    .intro-copy .hl {
+      color: #00e5ff;
+      font-weight: 700;
+    }
+
+    /* Primary glowing START pill button */
+    .start-btn {
+      width: 100%;
+      max-width: 280px;
+      height: 52px;
+      border-radius: 999px;
+      border: 2px solid #5ce8ff;
+      background: linear-gradient(180deg, rgba(10, 44, 82, 0.92), rgba(4, 21, 44, 0.96));
+      box-shadow:
+        0 0 18px rgba(0, 212, 255, 0.6),
+        inset 0 0 16px rgba(0, 212, 255, 0.3);
+      color: #ffffff;
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 22px;
+      cursor: pointer;
+      transition: transform 0.15s, box-shadow 0.2s, border-color 0.2s;
+    }
+
+    .start-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 0 26px rgba(0, 212, 255, 0.85), inset 0 0 20px rgba(0, 212, 255, 0.45);
+    }
+
+    .start-btn:active { transform: scale(0.98); }
+
+    .start-btn.active {
+      border-color: #f87171;
+      box-shadow: 0 0 18px rgba(239, 68, 68, 0.55), inset 0 0 14px rgba(239, 68, 68, 0.25);
+    }
+
+    .start-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .v-div {
+      width: 1px;
+      height: 24px;
+      background: rgba(148, 226, 255, 0.55);
+    }
+
+    /* Language dropdown pill */
+    .lang-pill {
+      position: relative;
+      width: 100%;
+      max-width: 390px;
+      height: 44px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(56, 189, 248, 0.7);
+      background: rgba(5, 18, 38, 0.85);
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      gap: 12px;
+    }
+
+    .lang-pill select {
+      flex: 1;
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      border: none;
+      color: #ffffff;
+      font-size: 0.98rem;
+      font-weight: 600;
+      cursor: pointer;
+      outline: none;
+      padding-right: 26px;
+    }
+
+    .lang-pill select option {
+      background: #071326;
+      color: #f8fafc;
+    }
+
+    .chevron-down {
+      position: absolute;
+      right: 16px;
+      pointer-events: none;
+      color: #e2e8f0;
+    }
+
+    /* Info rows (Visitor / Resident / Plate) */
+    .info-stack {
+      width: 100%;
+      max-width: 390px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .info-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 18px;
+      border-radius: 16px;
+      border: 1.5px solid rgba(56, 189, 248, 0.65);
+      background: rgba(5, 16, 34, 0.78);
+      box-shadow: inset 0 0 12px rgba(0, 174, 255, 0.08);
+      transition: border-color 0.25s, box-shadow 0.25s;
+    }
+
+    .info-row.filled {
+      border-color: #38e8ff;
+      box-shadow: 0 0 14px rgba(0, 212, 255, 0.25), inset 0 0 12px rgba(0, 212, 255, 0.14);
+    }
+
+    .info-icon {
+      width: 24px;
+      height: 24px;
+      color: #ffffff;
+      flex-shrink: 0;
+    }
+
+    .info-div {
+      width: 1px;
+      height: 28px;
+      background: rgba(148, 226, 255, 0.45);
+      flex-shrink: 0;
+    }
+
+    .info-text {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .info-label {
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #e2e8f0;
+      text-transform: uppercase;
+    }
+
+    .info-val {
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: #ffffff;
+      margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Live Sentinel AI status bar */
+    .status-pill {
+      width: 100%;
+      max-width: 390px;
+      margin-top: 4px;
+      padding: 11px 16px;
+      border-radius: 999px;
+      border: 1.5px solid #38e8ff;
+      background: linear-gradient(90deg, rgba(6, 28, 56, 0.9), rgba(4, 16, 36, 0.92));
+      box-shadow: 0 0 16px rgba(0, 212, 255, 0.35), inset 0 0 12px rgba(0, 212, 255, 0.18);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      overflow: hidden;
+    }
+
+    .status-dot {
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #4ade80;
+      box-shadow: 0 0 12px #22c55e, 0 0 20px rgba(34, 197, 94, 0.8);
+      flex-shrink: 0;
+    }
+    .status-dot.speaking  { background: #38e8ff; box-shadow: 0 0 12px #00d4ff; }
+    .status-dot.listening { background: #34d399; box-shadow: 0 0 14px #10b981; }
+    .status-dot.awaiting  { background: #fbbf24; box-shadow: 0 0 12px #f59e0b; }
+    .status-dot.denied    { background: #f87171; box-shadow: 0 0 12px #ef4444; }
+
+    .status-text {
+      flex: 1;
+      min-width: 0;
+      font-size: 0.86rem;
+      color: #f1f5f9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .status-text strong {
+      color: #38e8ff;
+      letter-spacing: 0.04em;
+    }
+
+    .slashes {
+      color: #38e8ff;
+      font-weight: 800;
+      letter-spacing: 2px;
+      font-size: 0.95rem;
+      opacity: 0.9;
+      flex-shrink: 0;
+    }
+
+    .err-banner {
+      display: none;
+      width: 100%;
+      max-width: 390px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: rgba(239, 68, 68, 0.16);
+      border: 1px solid rgba(239, 68, 68, 0.5);
+      color: #fecaca;
+      font-size: 0.82rem;
+      text-align: center;
+      line-height: 1.4;
+    }
+    .err-banner.show { display: block; }
+
+    /* Footer brand lockup */
+    .footer-brand {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      width: 100%;
+      max-width: 390px;
+    }
+
+    .footer-icon-badge {
+      width: 52px;
+      height: 52px;
+      border-radius: 12px;
+      border: 1.5px solid rgba(148, 226, 255, 0.5);
+      background: linear-gradient(145deg, #0c192c, #040a16);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6), inset 0 0 12px rgba(56, 189, 248, 0.18);
+      padding: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .footer-icon-badge img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      border-radius: 8px;
+    }
+
+    .footer-vdiv {
+      width: 1px;
+      height: 44px;
+      background: rgba(148, 226, 255, 0.35);
+    }
+
+    .footer-wordmark {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .footer-wordmark .title {
+      font-size: 1.18rem;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: #f8fafc;
+    }
+
+    .footer-wordmark .sub {
+      margin-top: 3px;
+      font-size: 0.64rem;
+      letter-spacing: 0.22em;
+      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .footer-wordmark .sub::before,
+    .footer-wordmark .sub::after {
+      content: "";
+      display: inline-block;
+      width: 18px;
+      height: 1.5px;
+      background: #38e8ff;
+    }
+
+    .staff-link {
+      margin-top: 4px;
+      font-size: 0.72rem;
+      color: rgba(148, 163, 184, 0.55);
+      text-decoration: none;
+      letter-spacing: 0.06em;
+    }
+    .staff-link:hover { color: #38e8ff; }
+
+    @media (max-width: 440px) {
+      .hud-frame { padding: 22px 16px 18px; gap: 12px; }
+      .hero-stage { height: 132px; }
+      .ai-orb { width: 104px; height: 104px; }
+      .footer-wordmark .title { font-size: 1rem; letter-spacing: 0.12em; }
+    }
+  </style>
+</head>
+<body>
+  <div class="hud-outer">
+    <div class="hud-frame">
+      <span class="hud-bar top"></span>
+      <span class="hud-bar bottom"></span>
+      <span class="hud-bar left"></span>
+      <span class="hud-bar right"></span>
+
+      <!-- HERO ORB & FLOWING CYAN/MAGENTA WAVEFORMS -->
+      <div class="hero-stage">
+        <canvas id="waveCanvas" width="460" height="148"></canvas>
+        <span class="bracket tl"></span>
+        <span class="bracket tr"></span>
+        <span class="bracket bl"></span>
+        <span class="bracket br"></span>
+        <button type="button" class="ai-orb" id="kioskOrb" title="Tap to start AI Gate Check-In">
+          <div class="orb-bars">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <span class="orb-label" id="orbLabel">READY</span>
+        </button>
+      </div>
+
+      <!-- 21-DOT GLOWING LED SPECTRUM BAR -->
+      <div class="dot-pill" id="dotPill"></div>
+
+      <!-- INSTRUCTION / LIVE PROMPT -->
+      <p class="intro-copy" id="kioskPrompt">
+        Tap <span class="hl">Start AI Gate Check-In</span> and speak naturally—Sentinel Nexus will greet the visitor, verify the resident, and send the WhatsApp approval alert automatically.
+      </p>
+
+      <!-- GLOWING START / STOP BUTTON -->
+      <button type="button" class="start-btn" id="startBtn">
+        <span class="start-left">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+            <path d="M5 10v2a7 7 0 0 0 14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="22"></line>
+            <line x1="8" y1="22" x2="16" y2="22"></line>
+          </svg>
+          <span class="v-div"></span>
+        </span>
+        <span id="startBtnLabel">START</span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="9 6 15 12 9 18"></polyline>
+        </svg>
+      </button>
+
+      <!-- LANGUAGE SELECTOR -->
+      <div class="lang-pill">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="2" y1="12" x2="22" y2="12"></line>
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+        </svg>
+        <select id="langSelect" aria-label="Language">
+          <option value="en">English (JARVIS AI)</option>
+          <option value="es">Español</option>
+        </select>
+        <svg class="chevron-down" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </div>
+
+      <!-- VISITOR / RESIDENT / LICENSE PLATE CARDS -->
+      <div class="info-stack">
+        <div class="info-row" id="rowVisitor">
+          <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span class="info-div"></span>
+          <div class="info-text">
+            <div class="info-label" id="lblVisitor">VISITOR</div>
+            <div class="info-val" id="kVisitor">—</div>
+          </div>
+        </div>
+
+        <div class="info-row" id="rowResident">
+          <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="3" width="10" height="18" rx="1"></rect>
+            <path d="M14 9h6v12h-6"></path>
+            <path d="M8 7h2M8 11h2M8 15h2M17 13h1M17 17h1"></path>
+          </svg>
+          <span class="info-div"></span>
+          <div class="info-text">
+            <div class="info-label" id="lblResident">RESIDENT / APT</div>
+            <div class="info-val" id="kResident">—</div>
+          </div>
+        </div>
+
+        <div class="info-row" id="rowPlate">
+          <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 11l2-5h10l2 5"></path>
+            <rect x="3" y="11" width="18" height="7" rx="2"></rect>
+            <circle cx="7.5" cy="14.5" r="1"></circle>
+            <circle cx="16.5" cy="14.5" r="1"></circle>
+            <path d="M5 18v2M19 18v2"></path>
+          </svg>
+          <span class="info-div"></span>
+          <div class="info-text">
+            <div class="info-label" id="lblPlate">LICENSE PLATE</div>
+            <div class="info-val" id="kPlate">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="errBanner" class="err-banner"></div>
+
+      <!-- LIVE SENTINEL AI STATUS BAR -->
+      <div class="status-pill">
+        <span class="status-dot" id="statusDot"></span>
+        <div class="status-text">
+          <strong>SENTINEL AI:</strong> <span id="statusMsg">Standing by at gate.</span>
+        </div>
+        <span class="slashes">///</span>
+      </div>
+
+      <!-- FOOTER BRANDING -->
+      <div class="footer-brand">
+        <div class="footer-icon-badge">
+          <img src="/icon.png?v=2" alt="Sentinel Nexus N" />
+        </div>
+        <span class="footer-vdiv"></span>
+        <div class="footer-wordmark">
+          <div class="title">SENTINEL NEXUS</div>
+          <div class="sub">AI SECURITY SOLUTIONS</div>
+        </div>
+      </div>
+
+      <a href="/admin" class="staff-link">Employee Portal</a>
+    </div>
+  </div>
+
+  <script>
+    // Build 21 glowing LED dots inside the dot-pill
+    const DOT_COUNT = 21;
+    const dotPill = document.getElementById("dotPill");
+    const ledDots = [];
+    for (let i = 0; i < DOT_COUNT; i++) {
+      const d = document.createElement("span");
+      d.className = "led-dot";
+      dotPill.appendChild(d);
+      ledDots.push(d);
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let kioskActive = false;
+    let activeRecognition = null;
+    let kioskPendingLogId = null;
+    let audioCtx = null;
+    let activeAudioEl = null;
+    let analyser = null;
+    let visualState = "idle"; // idle | speaking | listening | awaiting | approved | denied
+
+    const STRINGS = {
+      en: {
+        recLang: "en-US",
+        voiceId: "en-GB-RyanNeural",
+        introHtml: 'Tap <span class="hl">Start AI Gate Check-In</span> and speak naturally—Sentinel Nexus will greet the visitor, verify the resident, and send the WhatsApp approval alert automatically.',
+        start: "START",
+        stop: "STOP",
+        ready: "READY",
+        speaking: "SPEAKING",
+        listening: "LISTENING",
+        awaiting: "AWAITING",
+        approvedLbl: "APPROVED",
+        deniedLbl: "DENIED",
+        lblVisitor: "VISITOR",
+        lblResident: "RESIDENT / APT",
+        lblPlate: "LICENSE PLATE",
+        standby: "Standing by at gate.",
+        askName: "Welcome to Sentinel Nexus. Please say your full name.",
+        retryPrefix: "Let's try again.",
+        didntCatch: "Didn't catch that.",
+        confirm: (val) => `${val}. Correct?`,
+        nameFailed: "Could not confirm your name. Tap Start to try again.",
+        askResident: (v) => `Thanks, ${v}. Who are you visiting, or apartment number?`,
+        retryResident: "Resident not found. Please say the name or apartment number again.",
+        residentFailed: "Could not match a resident. Please wait for security.",
+        askPlate: (r, apt) => `Visiting ${r}${apt ? ", apartment " + apt : ""}. License plate number, or say walking.`,
+        plateFailed: "Could not confirm your plate. Tap Start to try again.",
+        sending: (r) => `Alerting ${r} on WhatsApp now. Please wait.`,
+        awaitingMsg: (r) => `Awaiting WhatsApp approval from ${r}...`,
+        sendError: "Problem alerting the resident. Please wait for security.",
+        approvedSpeak: (v) => `Access approved for ${v}. Opening the gate now. Welcome!`,
+        approvedMsg: (v) => `Access APPROVED for ${v}. Opening gate!`,
+        deniedSpeak: "Entry denied. Please contact the resident or security.",
+        deniedMsg: "Entry DENIED by resident.",
+        walkingWord: "WALKING",
+      },
+      es: {
+        recLang: "es-US",
+        voiceId: "es-US-AlonsoNeural",
+        introHtml: 'Toque <span class="hl">INICIAR</span> y hable con naturalidad—Sentinel Nexus recibirá al visitante, verificará al residente y enviará la alerta por WhatsApp automáticamente.',
+        start: "INICIAR",
+        stop: "DETENER",
+        ready: "LISTO",
+        speaking: "HABLANDO",
+        listening: "ESCUCHANDO",
+        awaiting: "ESPERANDO",
+        approvedLbl: "APROBADO",
+        deniedLbl: "DENEGADO",
+        lblVisitor: "VISITANTE",
+        lblResident: "RESIDENTE / APT",
+        lblPlate: "TABLILLA",
+        standby: "En espera en el portón.",
+        askName: "Bienvenido a Sentinel Nexus. Diga su nombre completo.",
+        retryPrefix: "Intentemos de nuevo.",
+        didntCatch: "No escuché bien.",
+        confirm: (val) => `${val}. ¿Correcto?`,
+        nameFailed: "No pude confirmar su nombre. Toque iniciar para intentar de nuevo.",
+        askResident: (v) => `Gracias, ${v}. ¿A quién visita, o número de apartamento?`,
+        retryResident: "No encontré ese residente. Diga el nombre o apartamento otra vez.",
+        residentFailed: "No encontré al residente. Por favor espere a seguridad.",
+        askPlate: (r, apt) => `Visita a ${r}${apt ? ", apartamento " + apt : ""}. Diga su tablilla, o diga caminando.`,
+        plateFailed: "No pude confirmar su tablilla. Toque iniciar para intentar de nuevo.",
+        sending: (r) => `Enviando alerta por WhatsApp a ${r}. Espere un momento.`,
+        awaitingMsg: (r) => `Esperando aprobación de ${r}...`,
+        sendError: "Hubo un problema alertando al residente. Espere a seguridad.",
+        approvedSpeak: (v) => `Acceso aprobado para ${v}. Abriendo el portón ahora. ¡Bienvenido!`,
+        approvedMsg: (v) => `¡Acceso APROBADO para ${v}! Abriendo portón.`,
+        deniedSpeak: "Acceso denegado. Comuníquese con el residente o seguridad.",
+        deniedMsg: "Acceso DENEGADO por el residente.",
+        walkingWord: "CAMINANDO",
+      },
+    };
+
+    const langSelect = document.getElementById("langSelect");
+    langSelect.value = localStorage.getItem("sentinel_kiosk_lang") || "en";
+
+    function S() { return STRINGS[langSelect.value === "es" ? "es" : "en"]; }
+
+    function applyLanguageUI() {
+      const s = S();
+      document.getElementById("lblVisitor").textContent = s.lblVisitor;
+      document.getElementById("lblResident").textContent = s.lblResident;
+      document.getElementById("lblPlate").textContent = s.lblPlate;
+      if (!kioskActive && !kioskPendingLogId) {
+        document.getElementById("kioskPrompt").innerHTML = s.introHtml;
+        document.getElementById("orbLabel").textContent = s.ready;
+        document.getElementById("startBtnLabel").textContent = s.start;
+        document.getElementById("statusMsg").textContent = s.standby;
+      }
+    }
+
+    langSelect.addEventListener("change", () => {
+      localStorage.setItem("sentinel_kiosk_lang", langSelect.value);
+      applyLanguageUI();
+    });
+    applyLanguageUI();
+
+    function ensureAudioCtx() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    function playChime(kind = "listen") {
+      const ctx = ensureAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const tone = (freq, delay, dur, peak = 0.16, type = "sine") => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + delay);
+        gain.gain.setValueAtTime(0.0001, now + delay);
+        gain.gain.exponentialRampToValueAtTime(peak, now + delay + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + delay);
+        osc.stop(now + delay + dur + 0.02);
+      };
+      if (kind === "listen") {
+        tone(660, 0.0, 0.1, 0.15, "triangle");
+        tone(988, 0.075, 0.15, 0.18, "sine");
+      } else if (kind === "approved") {
+        tone(523.25, 0.0, 0.12, 0.16);
+        tone(659.25, 0.1, 0.12, 0.16);
+        tone(783.99, 0.2, 0.26, 0.19);
+      } else if (kind === "denied") {
+        tone(340, 0.0, 0.15, 0.15, "triangle");
+        tone(235, 0.14, 0.24, 0.15, "triangle");
+      }
+    }
+
+    // Animated dual cyan/magenta sinusoidal waveforms + LED dots
+    const canvas = document.getElementById("waveCanvas");
+    const ctx2d = canvas.getContext("2d");
+    function animateHUD() {
+      const W = canvas.width;
+      const H = canvas.height;
+      const midY = H / 2;
+      const t = performance.now() / 1000;
+      ctx2d.clearRect(0, 0, W, H);
+
+      let energy = 0.28;
+      if (visualState === "speaking" && analyser) {
+        const bins = new Uint8Array(analyser.frequencyBinCount);
+        analyser.getByteFrequencyData(bins);
+        let sum = 0;
+        for (let i = 0; i < 24; i++) sum += bins[i];
+        energy = Math.max(0.35, Math.min(1.15, (sum / (24 * 165)) * 1.15));
+      } else if (visualState === "speaking") {
+        energy = 0.72 + 0.25 * Math.sin(t * 7.5);
+      } else if (visualState === "listening") {
+        energy = 0.68 + 0.28 * Math.sin(t * 6.2);
+      } else if (visualState === "approved") {
+        energy = 0.85;
+      } else if (visualState === "awaiting") {
+        energy = 0.42 + 0.15 * Math.sin(t * 3.0);
+      }
+
+      // Subtle dotted perspective floor under orb
+      ctx2d.fillStyle = "rgba(0, 212, 255, 0.22)";
+      for (let row = 0; row < 4; row++) {
+        const y = H - 24 + row * 6;
+        const count = 26;
+        for (let i = 0; i < count; i++) {
+          const x = 68 + (i / (count - 1)) * (W - 136);
+          ctx2d.beginPath();
+          ctx2d.arc(x, y, 1.1, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+      }
+
+      // Draw flowing left (cyan) and right (magenta/violet) ribbon waves
+      const ribbons = 7;
+      for (let r = 0; r < ribbons; r++) {
+        const phase = r * 0.55;
+        const ampScale = (0.45 + (r / ribbons) * 0.65) * energy;
+
+        // Left cyan ribbon
+        ctx2d.beginPath();
+        for (let x = 22; x <= W / 2 - 42; x += 3) {
+          const p = (x - 22) / (W / 2 - 64);
+          const env = Math.sin(p * Math.PI);
+          const y = midY + Math.sin(p * 6.5 - t * 4.2 + phase) * 32 * env * ampScale;
+          if (x === 22) ctx2d.moveTo(x, y);
+          else ctx2d.lineTo(x, y);
+        }
+        ctx2d.strokeStyle = visualState === "listening"
+          ? `rgba(16, 220, 160, ${0.22 + (r / ribbons) * 0.55})`
+          : `rgba(0, 220, 255, ${0.2 + (r / ribbons) * 0.6})`;
+        ctx2d.lineWidth = r === ribbons - 1 ? 2.0 : 1.1;
+        ctx2d.stroke();
+
+        // Right magenta-purple ribbon
+        ctx2d.beginPath();
+        for (let x = W / 2 + 42; x <= W - 22; x += 3) {
+          const p = (x - (W / 2 + 42)) / (W / 2 - 64);
+          const env = Math.sin(p * Math.PI);
+          const y = midY + Math.sin(p * 6.5 + t * 4.2 + phase) * 32 * env * ampScale;
+          if (x === W / 2 + 42) ctx2d.moveTo(x, y);
+          else ctx2d.lineTo(x, y);
+        }
+        ctx2d.strokeStyle = visualState === "approved"
+          ? `rgba(34, 197, 94, ${0.25 + (r / ribbons) * 0.6})`
+          : `rgba(217, 70, 239, ${0.22 + (r / ribbons) * 0.6})`;
+        ctx2d.lineWidth = r === ribbons - 1 ? 2.0 : 1.1;
+        ctx2d.stroke();
+      }
+
+      // Animate 21 LED dots symmetrically from center outward
+      const center = (DOT_COUNT - 1) / 2;
+      for (let i = 0; i < DOT_COUNT; i++) {
+        const dist = Math.abs(i - center) / center;
+        let on = false;
+        if (visualState === "speaking" || visualState === "listening") {
+          const reach = Math.min(1, energy * (0.65 + 0.35 * Math.sin(t * 9 - dist * 4)));
+          on = dist <= reach;
+        } else if (visualState === "awaiting") {
+          const sweep = (Math.sin(t * 3.5) + 1) / 2;
+          on = Math.abs(i / (DOT_COUNT - 1) - sweep) < 0.14;
+        } else if (visualState === "approved") {
+          on = true;
+        } else {
+          on = dist < 0.72;
+        }
+        ledDots[i].className = "led-dot" + (on ? (visualState === "listening" || visualState === "approved" ? " lit-green" : " lit") : "");
+      }
+
+      requestAnimationFrame(animateHUD);
+    }
+    animateHUD();
+
+    function setVisual(state, orbText, statusMsg) {
+      visualState = state || "idle";
+      const orb = document.getElementById("kioskOrb");
+      orb.className = "ai-orb" + (state && state !== "idle" && state !== "awaiting" ? ` ${state}` : "");
+      if (state === "awaiting") orb.className = "ai-orb listening";
+      document.getElementById("orbLabel").textContent = orbText;
+      const dot = document.getElementById("statusDot");
+      dot.className = "status-dot" + (state && state !== "idle" ? ` ${state}` : "");
+      if (statusMsg) document.getElementById("statusMsg").textContent = statusMsg;
+    }
+
+    function setField(id, rowId, val) {
+      document.getElementById(id).textContent = val || "—";
+      document.getElementById(rowId).classList.toggle("filled", Boolean(val && val !== "—"));
+    }
+
+    function showError(msg) {
+      const el = document.getElementById("errBanner");
+      if (!msg) { el.className = "err-banner"; el.textContent = ""; return; }
+      el.textContent = msg;
+      el.className = "err-banner show";
+    }
+
+    function stopActiveAudio() {
+      if (activeAudioEl) {
+        try { activeAudioEl.pause(); activeAudioEl.src = ""; } catch (_) {}
+        activeAudioEl = null;
+      }
+      analyser = null;
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    }
+
+    function speakBrowserFallback(text) {
+      return new Promise((resolve) => {
+        if (!("speechSynthesis" in window)) { setTimeout(resolve, 600); return; }
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = S().recLang;
+        u.onend = () => resolve();
+        u.onerror = () => resolve();
+        window.speechSynthesis.speak(u);
+      });
+    }
+
+    async function speakNeural(text) {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, voice: S().voiceId, rate: "+12%" }),
+      });
+      if (!res.ok) throw new Error("TTS failed");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      return new Promise((resolve, reject) => {
+        const audio = new Audio(url);
+        activeAudioEl = audio;
+        try {
+          const ctx = ensureAudioCtx();
+          if (ctx) {
+            const src = ctx.createMediaElementSource(audio);
+            const node = ctx.createAnalyser();
+            node.fftSize = 128;
+            node.smoothingTimeConstant = 0.78;
+            src.connect(node);
+            node.connect(ctx.destination);
+            analyser = node;
+          }
+        } catch (_) {}
+        const cleanup = () => {
+          URL.revokeObjectURL(url);
+          analyser = null;
+          if (activeAudioEl === audio) activeAudioEl = null;
+        };
+        audio.onended = () => { cleanup(); resolve(); };
+        audio.onerror = () => { cleanup(); reject(new Error("Audio error")); };
+        audio.play().catch((err) => { cleanup(); reject(err); });
+      });
+    }
+
+    async function speakText(text) {
+      stopActiveAudio();
+      document.getElementById("kioskPrompt").textContent = text;
+      setVisual("speaking", S().speaking, text);
+      try {
+        await speakNeural(text);
+      } catch (_) {
+        await speakBrowserFallback(text);
+      }
+    }
+
+    function normalizeSpeech(text) {
+      return (text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    }
+    function isAffirmative(text) {
+      return /\b(yes|yeah|yep|yup|correct|right|sure|ok|okay|si|exacto|correcto|claro|afirmativo|aja|dale|asi es|esta bien)\b/.test(normalizeSpeech(text));
+    }
+    function isNegative(text) {
+      return /\b(no|nope|nah|wrong|incorrect|retry|again|change|fix|incorrecto|mal|otra vez)\b/.test(normalizeSpeech(text));
+    }
+
+    function listenOnce(options = {}) {
+      const fastYesNo = Boolean(options.fastYesNo);
+      return new Promise((resolve, reject) => {
+        if (!SpeechRec) {
+          reject(new Error("Speech recognition is not supported in this browser. Use Chrome on Android/Mac or Safari on iPhone."));
+          return;
+        }
+        playChime("listen");
+        setTimeout(() => {
+          if (!kioskActive) { resolve(""); return; }
+          const rec = new SpeechRec();
+          activeRecognition = rec;
+          rec.lang = S().recLang;
+          rec.interimResults = fastYesNo;
+          rec.maxAlternatives = 1;
+          setVisual("listening", S().listening, S().listening + "...");
+
+          let finished = false;
+          const finish = (spoken) => {
+            if (finished) return;
+            finished = true;
+            try { rec.stop(); } catch (_) {}
+            resolve(spoken);
+          };
+          rec.onresult = (event) => {
+            if (finished) return;
+            const res = event.results[event.results.length - 1];
+            const spoken = (res?.[0]?.transcript || "").trim();
+            if (!spoken) return;
+            if (fastYesNo && !res.isFinal) {
+              if (isAffirmative(spoken) || isNegative(spoken)) finish(spoken);
+              return;
+            }
+            if (res.isFinal) finish(spoken);
+          };
+          rec.onerror = (event) => {
+            if (!finished) {
+              finished = true;
+              reject(new Error(event.error === "not-allowed"
+                ? "Microphone blocked. Allow microphone access in your browser."
+                : `Could not hear clearly (${event.error}).`));
+            }
+          };
+          rec.onend = () => { if (!finished) { finished = true; resolve(""); } };
+          rec.start();
+        }, 120);
+      });
+    }
+
+    async function askAndListen(promptText, retries = 2, options = {}) {
+      for (let i = 0; i <= retries; i++) {
+        if (!kioskActive) return null;
+        await speakText(i === 0 ? promptText : `${S().didntCatch} ${promptText}`);
+        if (!kioskActive) return null;
+        const ans = await listenOnce(options);
+        if (ans) return ans;
+      }
+      return null;
+    }
+
+    async function askAndConfirm(promptText, fieldId, rowId, formatFn = (v) => v, spellOut = false) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (!kioskActive) return null;
+        const spoken = await askAndListen(
+          attempt === 0 ? promptText : `${S().retryPrefix} ${promptText}`
+        );
+        if (!kioskActive || !spoken) return null;
+        const formatted = formatFn(spoken);
+        setField(fieldId, rowId, formatted);
+        const readBack = spellOut ? formatted.split("").join(" ") : formatted;
+        const ans = await askAndListen(S().confirm(readBack), 1, { fastYesNo: true });
+        if (!kioskActive) return null;
+        if (isAffirmative(ans) && !isNegative(ans)) return formatted;
+        setField(fieldId, rowId, "—");
+      }
+      return null;
+    }
+
+    function stopKiosk(resetText = true) {
+      kioskActive = false;
+      kioskPendingLogId = null;
+      stopActiveAudio();
+      if (activeRecognition) {
+        try { activeRecognition.abort(); } catch (_) {}
+        activeRecognition = null;
+      }
+      document.getElementById("startBtn").classList.remove("active");
+      document.getElementById("startBtnLabel").textContent = S().start;
+      if (resetText) {
+        setVisual("idle", S().ready, S().standby);
+        document.getElementById("kioskPrompt").innerHTML = S().introHtml;
+      }
+    }
+
+    async function startKioskFlow() {
+      showError("");
+      setField("kVisitor", "rowVisitor", "—");
+      setField("kResident", "rowResident", "—");
+      setField("kPlate", "rowPlate", "—");
+      kioskActive = true;
+      kioskPendingLogId = null;
+      document.getElementById("startBtn").classList.add("active");
+      document.getElementById("startBtnLabel").textContent = S().stop;
+
+      try {
+        if (!window.isSecureContext) {
+          throw new Error("Open this kiosk over HTTPS (or localhost) to use the microphone.");
+        }
+        if (!SpeechRec) {
+          throw new Error("Speech recognition isn't supported in this browser. Use Chrome on Android/Mac or Safari on iPhone.");
+        }
+        ensureAudioCtx();
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream.getTracks().forEach((t) => t.stop());
+        }
+
+        const visitor = await askAndConfirm(S().askName, "kVisitor", "rowVisitor");
+        if (!kioskActive || !visitor) {
+          if (kioskActive) await speakText(S().nameFailed);
+          stopKiosk();
+          return;
+        }
+
+        let matched = null;
+        for (let attempt = 0; attempt < 3 && kioskActive && !matched; attempt++) {
+          const who = await askAndListen(
+            attempt === 0 ? S().askResident(visitor) : S().retryResident,
+            1
+          );
+          if (!kioskActive || !who) { stopKiosk(); return; }
+          const res = await fetch("/api/kiosk/match", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ query: who }),
+          });
+          const data = await res.json();
+          matched = data.matched || null;
+        }
+        if (!matched) {
+          await speakText(S().residentFailed);
+          stopKiosk();
+          return;
+        }
+
+        const resName = `${matched.first_name} ${matched.last_name}`.trim();
+        setField("kResident", "rowResident", matched.apartment ? `${resName} (Apt ${matched.apartment})` : resName);
+
+        const plate = await askAndConfirm(
+          S().askPlate(resName, matched.apartment),
+          "kPlate",
+          "rowPlate",
+          (raw) => {
+            const clean = raw.trim();
+            if (/walk|caminando|pie/i.test(clean)) return S().walkingWord;
+            return clean.replace(/[^a-zA-Z0-9]/g, "").toUpperCase() || clean.toUpperCase();
+          },
+          true
+        );
+        if (!kioskActive || !plate) {
+          if (kioskActive) await speakText(S().plateFailed);
+          stopKiosk();
+          return;
+        }
+
+        await speakText(S().sending(resName));
+        if (!kioskActive) return;
+
+        const alertRes = await fetch("/api/kiosk/checkin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            resident_id: matched.id,
+            visitor_name: visitor,
+            notes: `Plate: ${plate}`,
+          }),
+        });
+        const alertData = await alertRes.json();
+        if (alertRes.ok && alertData.ok) {
+          kioskPendingLogId = alertData.log_id;
+          setVisual("awaiting", S().awaiting, S().awaitingMsg(resName));
+          document.getElementById("kioskPrompt").textContent = S().awaitingMsg(resName);
+        } else {
+          showError(alertData.error || "Could not send WhatsApp alert.");
+          await speakText(S().sendError);
+          stopKiosk();
+        }
+      } catch (err) {
+        showError(err.message || "Voice check-in error.");
+        stopKiosk();
+      }
+    }
+
+    function toggleKiosk() {
+      if (kioskActive || kioskPendingLogId) stopKiosk(true);
+      else startKioskFlow();
+    }
+
+    document.getElementById("startBtn").addEventListener("click", toggleKiosk);
+    document.getElementById("kioskOrb").addEventListener("click", toggleKiosk);
+
+    // Poll only this visitor's gate status every 2.5s until resident approves or denies
+    setInterval(async () => {
+      if (!kioskPendingLogId) return;
+      try {
+        const res = await fetch(`/api/kiosk/status/${kioskPendingLogId}`);
+        if (!res.ok) return;
+        const entry = await res.json();
+        if (!entry || entry.gate_status === "awaiting_approval") return;
+
+        const decided = entry.gate_status;
+        kioskPendingLogId = null;
+        kioskActive = false;
+        document.getElementById("startBtn").classList.remove("active");
+        document.getElementById("startBtnLabel").textContent = S().start;
+
+        if (decided === "approved") {
+          playChime("approved");
+          setVisual("approved", S().approvedLbl, S().approvedMsg(entry.visitor_name));
+          await speakText(S().approvedSpeak(entry.visitor_name));
+          setVisual("approved", S().approvedLbl, S().approvedMsg(entry.visitor_name));
+        } else {
+          playChime("denied");
+          setVisual("denied", S().deniedLbl, S().deniedMsg);
+          await speakText(S().deniedSpeak);
+          setVisual("denied", S().deniedLbl, S().deniedMsg);
+        }
+      } catch (_) {}
+    }, 2500);
+  </script>
+</body>
+</html>

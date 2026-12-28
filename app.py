@@ -283,7 +283,10 @@ class SentinelHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
-        if path in {"/", "/index.html"}:
+        if path in {"/", "/kiosk", "/kiosk.html"}:
+            self._send_file(STATIC_DIR / "kiosk.html", "text/html; charset=utf-8")
+            return
+        if path in {"/admin", "/admin/", "/index.html"}:
             self._send_file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
             return
         if path == "/manifest.json":
@@ -397,13 +400,29 @@ class SentinelHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/voices":
-            if not self._require_auth():
-                return
             self._send_json(
                 {
                     "neural_available": tts.is_available(),
                     "default_voice": tts.DEFAULT_VOICE_ID,
                     "voices": tts.list_voices(),
+                }
+            )
+            return
+
+        kiosk_status_match = re.fullmatch(r"/api/kiosk/status/(\d+)", path)
+        if kiosk_status_match:
+            log_entry = db.get_visitor_log(int(kiosk_status_match.group(1)))
+            if not log_entry:
+                self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+                return
+            # Privacy-safe: expose only gate decision for this visit (no phone/email/notes)
+            self._send_json(
+                {
+                    "id": log_entry["id"],
+                    "visitor_name": log_entry["visitor_name"],
+                    "resident_name": log_entry["resident_name"],
+                    "apartment": log_entry["apartment"],
+                    "gate_status": log_entry["gate_status"],
                 }
             )
             return
@@ -451,8 +470,6 @@ class SentinelHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/tts":
-            if not self._require_auth():
-                return
             text = (body.get("text") or "").strip()
             voice = (body.get("voice") or tts.DEFAULT_VOICE_ID).strip()
             rate = (body.get("rate") or "+0%").strip()
@@ -481,15 +498,16 @@ class SentinelHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/kiosk/match":
-            if not self._require_auth():
-                return
             spoken = (body.get("query") or "").strip().lower()
             if not spoken:
                 self._send_json({"matched": None})
                 return
             residents = db.list_residents()
-            # Normalize common spoken apartment words ("apartment 101", "apt 4b", "unit 101")
-            cleaned = re.sub(r"\b(apartment|apt|unit|room|number|visiting|for|see|seeing|mr|mrs|ms)\b", " ", spoken)
+            cleaned = re.sub(
+                r"\b(apartment|apartamento|apt|unit|unidad|room|number|numero|número|visiting|visitando|visito|for|para|see|seeing|ver|mr|mrs|ms|sr|sra)\b",
+                " ",
+                spoken,
+            )
             cleaned = re.sub(r"[^a-z0-9\s]", " ", cleaned)
             tokens = [t for t in cleaned.split() if t]
             best = None
@@ -513,7 +531,83 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 if score > best_score:
                     best_score = score
                     best = r
-            self._send_json({"matched": best if best_score >= 4 else None})
+            if best and best_score >= 4:
+                # Privacy-safe response: never expose phone/email/address to public visitor kiosk
+                self._send_json(
+                    {
+                        "matched": {
+                            "id": best["id"],
+                            "first_name": best["first_name"],
+                            "last_name": best["last_name"],
+                            "apartment": best.get("apartment", ""),
+                        }
+                    }
+                )
+            else:
+                self._send_json({"matched": None})
+            return
+
+        if path == "/api/kiosk/checkin":
+            visitor_name = (body.get("visitor_name") or "").strip()
+            resident_id = body.get("resident_id")
+            notes = (body.get("notes") or "").strip()[:120]
+            if not visitor_name or resident_id is None:
+                self._send_json(
+                    {"error": "Visitor name and matched resident are required."},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            try:
+                resident = db.get_resident(int(resident_id))
+            except ValueError:
+                self._send_json({"error": "Invalid resident_id."}, HTTPStatus.BAD_REQUEST)
+                return
+            if not resident:
+                self._send_json({"error": "Resident not found."}, HTTPStatus.NOT_FOUND)
+                return
+
+            resident_name = f"{resident['first_name']} {resident['last_name']}".strip()
+            apartment = resident.get("apartment", "")
+            recipient_phone = resident["phone"]
+
+            pending_log = db.create_visitor_log(
+                {
+                    "visitor_name": visitor_name,
+                    "resident_id": resident["id"],
+                    "resident_name": resident_name,
+                    "apartment": apartment,
+                    "recipient_phone": recipient_phone,
+                    "message_mode": "buttons",
+                    "delivery_status": "sending",
+                    "gate_status": "awaiting_approval",
+                    "notes": notes,
+                }
+            )
+            result = whatsapp.send_visitor_alert(
+                recipient=recipient_phone,
+                visitor_name=visitor_name,
+                resident_name=resident_name,
+                apartment=apartment,
+                notes=notes,
+                mode="buttons",
+                log_id=pending_log["id"],
+            )
+            log_entry = db.update_visitor_log_delivery(
+                log_id=pending_log["id"],
+                delivery_status="sent" if result.get("ok") else "failed",
+                gate_status="awaiting_approval" if result.get("ok") else "denied",
+                meta_message_id=result.get("message_id", ""),
+                error_detail=result.get("error", ""),
+            )
+            status_code = HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_GATEWAY
+            self._send_json(
+                {
+                    "ok": bool(result.get("ok")),
+                    "log_id": log_entry["id"] if log_entry else pending_log["id"],
+                    "error": "" if result.get("ok") else result.get("error", "Could not alert resident."),
+                },
+                status_code,
+            )
             return
 
         if path == "/api/residents":
