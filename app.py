@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -362,6 +363,8 @@ class SentinelHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0") or "0")
         if length <= 0:
             return {}
+        if length > 24 * 1024 * 1024:
+            raise ValueError("Payload too large (max 15 MB per uploaded file).")
         raw = self.rfile.read(length).decode("utf-8")
         try:
             data = json.loads(raw)
@@ -554,7 +557,42 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if path == "/api/faces":
             if not self._require_auth():
                 return
-            self._send_json({"faces": db.list_face_profiles(include_descriptors=False)})
+            faces = db.list_face_profiles(include_descriptors=False)
+            all_atts = db.list_face_attachments()
+            by_face: dict[int, list[dict[str, Any]]] = {}
+            for att in all_atts:
+                by_face.setdefault(int(att["face_profile_id"]), []).append(att)
+            for f in faces:
+                f["attachments"] = by_face.get(int(f["id"]), [])
+            self._send_json({"faces": faces})
+            return
+
+        face_atts_match = re.fullmatch(r"/api/faces/(\d+)/attachments", path)
+        if face_atts_match:
+            if not self._require_auth():
+                return
+            self._send_json(
+                {"attachments": db.list_face_attachments(int(face_atts_match.group(1)))}
+            )
+            return
+
+        att_dl_match = re.fullmatch(r"/api/attachments/(\d+)", path)
+        if att_dl_match:
+            if not self._require_auth():
+                return
+            found = db.get_face_attachment_bytes(int(att_dl_match.group(1)))
+            if not found:
+                self._send_json({"error": "Attachment not found."}, HTTPStatus.NOT_FOUND)
+                return
+            meta, raw_bytes = found
+            safe_name = meta.get("filename", "file").replace('"', "_")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", meta.get("mime_type") or "application/octet-stream")
+            self.send_header("Content-Length", str(len(raw_bytes)))
+            self.send_header("Content-Disposition", f'inline; filename="{safe_name}"')
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(raw_bytes)
             return
 
         if path == "/api/voices":
@@ -661,7 +699,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
             if not spoken:
                 self._send_json({"matched": None})
                 return
-            residents = db.list_residents()
+            residents = db.list_residents(active_only=True)
             cleaned = re.sub(
                 r"\b(apartment|apartamento|apt|unit|unidad|room|number|numero|número|visiting|visitando|visito|for|para|see|seeing|ver|mr|mrs|ms|sr|sra)\b",
                 " ",
@@ -722,39 +760,55 @@ class SentinelHandler(BaseHTTPRequestHandler):
             gate_opened = False
             log_id = None
             prof = res.get("profile")
-            if res.get("matched") and prof and prof.get("role") == "resident" and auto_open:
+            inactive_resident = False
+            if res.get("matched") and prof and prof.get("role") == "resident":
                 resident = db.get_resident(int(prof["resident_id"])) if prof.get("resident_id") else None
-                res_label = prof["label"]
-                apt = resident.get("apartment", "") if resident else ""
-                phone = resident.get("phone", "") if resident else ""
-                log_entry = db.create_visitor_log(
-                    {
-                        "visitor_name": res_label,
-                        "resident_id": resident["id"] if resident else None,
-                        "resident_name": res_label,
-                        "apartment": apt,
-                        "recipient_phone": phone,
-                        "message_mode": "face_id",
-                        "delivery_status": "sent",
-                        "gate_status": "approved",
-                        "notes": f"Face ID auto-entry ({res['confidence']}% match)",
-                        "photo_data": photo_data,
-                        "face_status": "verified_resident",
-                        "face_detail": f"Resident Face ID ({res['confidence']}%)",
-                    }
-                )
-                log_id = log_entry["id"]
-                dispatch_gate_open(source=f"face-id:{log_id}")
-                gate_opened = True
-                print(f"[FACE ID] Auto-opened gate for resident '{res_label}' ({res['confidence']}%)")
+                if resident is None:
+                    # Also match by full name in case the face profile wasn't explicitly linked by resident_id
+                    lbl_low = (prof.get("label") or "").strip().lower()
+                    for cand in db.list_residents():
+                        full_cand = f"{cand['first_name']} {cand['last_name']}".strip().lower()
+                        if full_cand and full_cand == lbl_low:
+                            resident = cand
+                            break
+                if resident is not None and not int(resident.get("is_active", 1)):
+                    inactive_resident = True
+                    res["matched"] = False
+                    prof = None
+                    print(f"[FACE ID] Blocked auto-entry for INACTIVE resident '{resident['first_name']} {resident['last_name']}'")
+                elif auto_open:
+                    res_label = prof["label"]
+                    apt = resident.get("apartment", "") if resident else ""
+                    phone = resident.get("phone", "") if resident else ""
+                    log_entry = db.create_visitor_log(
+                        {
+                            "visitor_name": res_label,
+                            "resident_id": resident["id"] if resident else None,
+                            "resident_name": res_label,
+                            "apartment": apt,
+                            "recipient_phone": phone,
+                            "message_mode": "face_id",
+                            "delivery_status": "sent",
+                            "gate_status": "approved",
+                            "notes": f"Face ID auto-entry ({res['confidence']}% match)",
+                            "photo_data": photo_data,
+                            "face_status": "verified_resident",
+                            "face_detail": f"Resident Face ID ({res['confidence']}%)",
+                        }
+                    )
+                    log_id = log_entry["id"]
+                    dispatch_gate_open(source=f"face-id:{log_id}")
+                    gate_opened = True
+                    print(f"[FACE ID] Auto-opened gate for resident '{res_label}' ({res['confidence']}%)")
 
             self._send_json(
                 {
                     "matched": bool(res.get("matched")),
                     "profile": prof,
-                    "confidence": res.get("confidence", 0),
+                    "confidence": 0 if inactive_resident else res.get("confidence", 0),
                     "distance": res.get("distance"),
                     "gate_opened": gate_opened,
+                    "inactive_resident": inactive_resident,
                     "log_id": log_id,
                 }
             )
@@ -780,6 +834,9 @@ class SentinelHandler(BaseHTTPRequestHandler):
             if not resident:
                 self._send_json({"error": "Resident not found."}, HTTPStatus.NOT_FOUND)
                 return
+            if not int(resident.get("is_active", 1)):
+                self._send_json({"error": "Resident is currently inactive."}, HTTPStatus.FORBIDDEN)
+                return
 
             face_status = "no_camera"
             face_detail = ""
@@ -804,11 +861,35 @@ class SentinelHandler(BaseHTTPRequestHandler):
                             face_detail = f"ALERT: Different face than saved '{mismatch_lbl}'"
                             face_note = f"FACE ALERT: Different face than previous '{mismatch_lbl}' on file!"
                     elif match_res.get("matched") and prof:
-                        face_status = (
-                            "verified_resident" if prof.get("role") == "resident" else "returning_visitor"
-                        )
-                        face_detail = f"Verified face: {prof['label']} ({match_res['confidence']}%)"
-                        face_note = f"Face ID: Verified {prof['label']} ({match_res['confidence']}%)"
+                        v_status = db.normalize_visitor_status(prof.get("visitor_status"))
+                        if prof.get("role") == "resident":
+                            face_status = "verified_resident"
+                            face_detail = f"Verified face: {prof['label']} ({match_res['confidence']}%)"
+                            face_note = f"Face ID: Verified {prof['label']} ({match_res['confidence']}%)"
+                        elif v_status == "theft":
+                            face_status = "theft"
+                            face_detail = f"ALERTA ROBO / THEFT: {prof['label']} ({match_res['confidence']}%)"
+                            face_note = f"ALERTA ROBO: {prof['label']} ({match_res['confidence']}%)"
+                        elif v_status == "detained":
+                            face_status = "detained"
+                            face_detail = f"ALERTA DETENIDO / DETAINED: {prof['label']} ({match_res['confidence']}%)"
+                            face_note = f"ALERTA DETENIDO: {prof['label']} ({match_res['confidence']}%)"
+                        elif v_status == "suspicious":
+                            face_status = "suspicious"
+                            face_detail = f"SUSPICIOUS / SOSPECHOSO: {prof['label']} ({match_res['confidence']}%)"
+                            face_note = f"ALERTA SOSPECHOSO: {prof['label']} ({match_res['confidence']}%)"
+                        elif v_status == "watchlist":
+                            face_status = "watchlist"
+                            face_detail = f"WATCHLIST / EN VELA: {prof['label']} ({match_res['confidence']}%)"
+                            face_note = f"EN VELA / WATCHLIST: {prof['label']} ({match_res['confidence']}%)"
+                        elif v_status == "recurring":
+                            face_status = "recurring"
+                            face_detail = f"Recurring Visitor: {prof['label']} ({match_res['confidence']}%)"
+                            face_note = f"Visitante Recurrente: {prof['label']} ({match_res['confidence']}%)"
+                        else:
+                            face_status = "returning_visitor"
+                            face_detail = f"Verified face: {prof['label']} ({match_res['confidence']}%)"
+                            face_note = f"Face ID: Verified {prof['label']} ({match_res['confidence']}%)"
                     else:
                         face_status = "new_visitor"
                         face_detail = "New face enrolled in database"
@@ -878,6 +959,31 @@ class SentinelHandler(BaseHTTPRequestHandler):
             )
             return
 
+        face_att_post = re.fullmatch(r"/api/faces/(\d+)/attachments", path)
+        if face_att_post:
+            if not self._require_auth():
+                return
+            raw_b64 = str(body.get("data_b64") or "").strip()
+            if "," in raw_b64 and raw_b64.startswith("data:"):
+                raw_b64 = raw_b64.split(",", 1)[1]
+            try:
+                raw_bytes = base64.b64decode(raw_b64, validate=True)
+            except Exception:
+                self._send_json({"error": "Invalid file encoding."}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                att = db.create_face_attachment(
+                    face_profile_id=int(face_att_post.group(1)),
+                    filename=str(body.get("filename") or "evidence"),
+                    mime_type=str(body.get("mime_type") or "application/octet-stream"),
+                    raw_bytes=raw_bytes,
+                    note=str(body.get("note") or ""),
+                )
+                self._send_json({"attachment": att}, HTTPStatus.CREATED)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
         if path == "/api/faces":
             if not self._require_auth():
                 return
@@ -891,6 +997,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     photo_data=body.get("photo_data") or "",
                     phone=body.get("phone") or "",
                     notes=body.get("notes") or "",
+                    visitor_status=body.get("visitor_status") or "normal",
                 )
                 self._send_json({"face": profile}, HTTPStatus.CREATED)
             except ValueError as exc:
@@ -994,6 +1101,15 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
+        att_del_match = re.fullmatch(r"/api/attachments/(\d+)", parsed.path)
+        if att_del_match:
+            deleted = db.delete_face_attachment(int(att_del_match.group(1)))
+            if not deleted:
+                self._send_json({"error": "Attachment not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"deleted": True})
+            return
+
         face_match = re.fullmatch(r"/api/faces/(\d+)", parsed.path)
         if face_match:
             try:
@@ -1029,6 +1145,76 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
+
+        res_active_match = re.fullmatch(r"/api/residents/(\d+)/active", parsed.path)
+        if res_active_match:
+            try:
+                body = self._read_json_body()
+                if "is_active" not in body:
+                    raise ValueError("Missing 'is_active' boolean field.")
+                updated = db.set_resident_active(
+                    int(res_active_match.group(1)), bool(body.get("is_active"))
+                )
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if not updated:
+                self._send_json({"error": "Resident not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"resident": updated})
+            return
+
+        face_status_match = re.fullmatch(r"/api/faces/(\d+)/status", parsed.path)
+        if face_status_match:
+            try:
+                body = self._read_json_body()
+                v_status = str(body.get("visitor_status") or "").strip().lower()
+                if v_status not in db.VALID_VISITOR_STATUSES:
+                    raise ValueError(
+                        "Invalid visitor_status (must be normal, recurring, watchlist, suspicious, theft, or detained)."
+                    )
+                updated = db.set_face_visitor_status(int(face_status_match.group(1)), v_status)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if not updated:
+                self._send_json({"error": "Face profile not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"face": updated})
+            return
+
+        face_notes_match = re.fullmatch(r"/api/faces/(\d+)/notes", parsed.path)
+        if face_notes_match:
+            try:
+                body = self._read_json_body()
+                updated = db.update_face_notes(
+                    int(face_notes_match.group(1)), str(body.get("notes") or "")
+                )
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if not updated:
+                self._send_json({"error": "Face profile not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"face": updated})
+            return
+
+        log_notes_match = re.fullmatch(r"/api/logs/(\d+)/notes", parsed.path)
+        if log_notes_match:
+            try:
+                body = self._read_json_body()
+                updated = db.update_visitor_log_notes(
+                    int(log_notes_match.group(1)), str(body.get("notes") or "")
+                )
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if not updated:
+                self._send_json({"error": "Log entry not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"log": updated})
+            return
+
         match = re.fullmatch(r"/api/logs/(\d+)/gate", parsed.path)
         if not match:
             self._send_json({"error": "Endpoint not found"}, HTTPStatus.NOT_FOUND)
@@ -1055,6 +1241,15 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
+        att_del_match = re.fullmatch(r"/api/attachments/(\d+)", parsed.path)
+        if att_del_match:
+            deleted = db.delete_face_attachment(int(att_del_match.group(1)))
+            if not deleted:
+                self._send_json({"error": "Attachment not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"deleted": True})
+            return
+
         face_match = re.fullmatch(r"/api/faces/(\d+)", parsed.path)
         if face_match:
             deleted = db.delete_face_profile(int(face_match.group(1)))

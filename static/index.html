@@ -225,6 +225,94 @@
       font-size: 0.8rem;
     }
 
+    .btn-active-on {
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.55);
+    }
+    .btn-active-on:hover {
+      background: rgba(16, 185, 129, 0.28);
+    }
+    .btn-active-off {
+      background: rgba(239, 68, 68, 0.14);
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.45);
+    }
+    .btn-active-off:hover {
+      background: rgba(239, 68, 68, 0.24);
+    }
+    .card.card-inactive {
+      opacity: 0.68;
+      border-color: rgba(239, 68, 68, 0.38);
+    }
+    .badge-active {
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.45);
+    }
+    .badge-inactive {
+      background: rgba(239, 68, 68, 0.16);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.45);
+    }
+    .badge-recurring {
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.5);
+    }
+    .badge-watchlist {
+      background: rgba(245, 158, 11, 0.18);
+      color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.55);
+    }
+    .badge-suspicious,
+    .badge-theft,
+    .badge-detained {
+      background: rgba(239, 68, 68, 0.24);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.7);
+    }
+    .card.card-suspicious,
+    .card.card-theft,
+    .card.card-detained {
+      border-color: rgba(239, 68, 68, 0.75);
+      box-shadow: 0 0 18px rgba(239, 68, 68, 0.2);
+    }
+    .card.card-watchlist {
+      border-color: rgba(245, 158, 11, 0.62);
+    }
+    .card.card-recurring {
+      border-color: rgba(16, 185, 129, 0.55);
+    }
+    .vstatus-select {
+      width: 100%;
+      padding: 7px 11px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .vstatus-select.st-recurring {
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.65);
+    }
+    .vstatus-select.st-watchlist {
+      background: rgba(245, 158, 11, 0.18);
+      color: #fcd34d;
+      border-color: rgba(245, 158, 11, 0.7);
+    }
+    .vstatus-select.st-suspicious,
+    .vstatus-select.st-theft,
+    .vstatus-select.st-detained {
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.75);
+    }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
@@ -641,6 +729,128 @@
       margin-top: 14px;
     }
 
+    .security-flash-banner {
+      display: none;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      margin-bottom: 14px;
+      border-radius: 14px;
+      background: linear-gradient(90deg, rgba(127, 29, 29, 0.72), rgba(153, 27, 27, 0.45));
+      border: 1.5px solid rgba(248, 113, 113, 0.85);
+      box-shadow: 0 0 22px rgba(239, 68, 68, 0.28);
+      cursor: pointer;
+    }
+    .security-flash-banner.show { display: flex; }
+    .security-flash-banner img {
+      width: 52px;
+      height: 52px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 2px solid #f87171;
+      flex-shrink: 0;
+    }
+    .tab-alert-count {
+      display: none;
+      margin-left: 6px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      background: #ef4444;
+      color: #fff;
+    }
+    .tab-alert-count.show { display: inline-block; }
+    .photo-timestamp {
+      display: inline-block;
+      margin-top: 5px;
+      padding: 3px 8px;
+      border-radius: 7px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: #e2e8f0;
+    }
+    .record-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .record-box label {
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: #cbd5e1;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .record-box textarea {
+      min-height: 60px;
+      resize: vertical;
+      font-size: 0.84rem;
+      padding: 8px 10px;
+      background: rgba(2, 6, 23, 0.75);
+    }
+    .record-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .record-saved-msg {
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: #6ee7b7;
+    }
+    .att-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 6px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .att-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .att-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 9px;
+      background: rgba(2, 6, 23, 0.65);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      font-size: 0.78rem;
+    }
+    .att-link {
+      flex: 1;
+      min-width: 0;
+      color: #7dd3fc;
+      text-decoration: none;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .att-link:hover { text-decoration: underline; }
+    .att-del {
+      background: transparent;
+      border: none;
+      color: #fca5a5;
+      font-weight: 800;
+      font-size: 0.9rem;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .att-del:hover { background: rgba(239, 68, 68, 0.2); }
+
     @media (max-width: 680px) {
       .desktop-tabs { display: none; }
       .mobile-nav { display: flex; gap: 6px; }
@@ -673,6 +883,14 @@
 
   <main>
     <div id="gateToast" class="banner" style="margin-top:0; margin-bottom:14px;"></div>
+    <div id="securityFlashBanner" class="security-flash-banner" onclick="switchTab('alerts')" title="Click to open Security Alerts">
+      <img id="securityFlashImg" src="/icon.png?v=3" alt="Alert photo" style="display:none;" />
+      <div style="flex:1; min-width:0;">
+        <div id="securityFlashTitle" style="font-weight:800; font-size:0.94rem; color:#fecaca;">ALERTA DE SEGURIDAD</div>
+        <div id="securityFlashSub" style="font-size:0.82rem; color:#fee2e2; margin-top:2px;"></div>
+      </div>
+      <span class="btn btn-danger btn-sm" style="pointer-events:none;">Ver Alertas</span>
+    </div>
     <section class="stats">
       <div class="stat-card">
         <div class="stat-label">Residents</div>
@@ -692,6 +910,7 @@
       <button class="tab-btn active" data-tab="kiosk">AI Voice Kiosk</button>
       <button class="tab-btn" data-tab="residents">Residents Directory</button>
       <button class="tab-btn" data-tab="faces">Face Database</button>
+      <button class="tab-btn" data-tab="alerts">Security Alerts<span id="alertCountBadge" class="tab-alert-count">0</span></button>
       <button class="tab-btn" data-tab="alert">Manual Alert</button>
       <button class="tab-btn" data-tab="logs">Gate Activity Log</button>
     </nav>
@@ -845,6 +1064,22 @@
       <div id="facesList" class="faces-grid"></div>
     </section>
 
+    <!-- SECURITY ALERTS VIEW (ROBO / SOSPECHOSO / DETENIDO / EN VELA) -->
+    <section id="view-alerts" class="view">
+      <div class="toolbar" style="justify-content:space-between; align-items:center;">
+        <h2 style="font-size:1.08rem; color:#fca5a5;">Security Alerts — Robo, Sospechoso, Detenido &amp; En Vela</h2>
+        <button class="btn btn-ghost btn-sm" id="refreshAlertsBtn">Refresh</button>
+      </div>
+      <div class="card" style="margin-bottom:16px; border-color:rgba(239, 68, 68, 0.45);">
+        <h3 style="font-size:0.96rem; margin-bottom:10px; color:#fecaca;">Detecciones en el Portón (Con Fecha y Hora de la Foto)</h3>
+        <div id="securityIncidentsList" class="log-list"></div>
+      </div>
+      <div class="card" style="border-color:rgba(245, 158, 11, 0.45);">
+        <h3 style="font-size:0.96rem; margin-bottom:10px; color:#fde68a;">Visitantes Marcados en Base de Datos</h3>
+        <div id="flaggedVisitorsList" class="faces-grid" style="margin-top:0;"></div>
+      </div>
+    </section>
+
     <!-- LOGS VIEW -->
     <section id="view-logs" class="view">
       <div class="toolbar" style="justify-content:space-between; align-items:center;">
@@ -864,6 +1099,7 @@
     <button class="active" data-tab="kiosk">Voice</button>
     <button data-tab="residents">Residents</button>
     <button data-tab="faces">Face ID</button>
+    <button data-tab="alerts">Alerts<span id="mobileAlertCountBadge" class="tab-alert-count">0</span></button>
     <button data-tab="alert">Manual</button>
     <button data-tab="logs">Logs</button>
   </nav>
@@ -1030,6 +1266,7 @@
       });
       if (tab === "logs") loadLogs();
       if (tab === "faces") loadFaces();
+      if (tab === "alerts") loadSecurityAlerts();
       if (tab !== "faces") stopEnrollCamera();
     }
 
@@ -1118,11 +1355,15 @@
       }
       grid.innerHTML = residentsCache.map((r) => {
         const fullName = `${r.first_name} ${r.last_name}`.trim();
+        const isActive = Number(r.is_active ?? 1) !== 0;
         return `
-          <div class="card">
+          <div class="card${isActive ? "" : " card-inactive"}">
             <div class="card-head">
               <div class="card-title">${esc(fullName)}</div>
-              ${r.apartment ? `<span class="badge">Apt ${esc(r.apartment)}</span>` : ""}
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                ${r.apartment ? `<span class="badge">Apt ${esc(r.apartment)}</span>` : ""}
+                <span class="badge ${isActive ? "badge-active" : "badge-inactive"}">${isActive ? "ACTIVE" : "INACTIVE"}</span>
+              </div>
             </div>
             <div class="meta-line">
               ${r.address ? `<div><strong>Address:</strong> ${esc(r.address)}</div>` : ""}
@@ -1132,7 +1373,8 @@
               ${r.notes ? `<div><strong>Notes:</strong> ${esc(r.notes)}</div>` : ""}
             </div>
             <div class="card-actions">
-              <button class="btn btn-emerald btn-sm" onclick="alertResident(${r.id})">Send Alert</button>
+              <button class="btn btn-sm ${isActive ? "btn-active-on" : "btn-active-off"}" onclick="toggleResidentActive(${r.id}, ${isActive ? "false" : "true"})" title="${isActive ? "Click to mark Inactive (disables gate & Face ID)" : "Click to mark Active"}">${isActive ? "● Active" : "○ Inactive"}</button>
+              <button class="btn btn-emerald btn-sm" onclick="alertResident(${r.id})" ${isActive ? "" : "disabled style='opacity:0.45; cursor:not-allowed;'"}>Send Alert</button>
               <button class="btn btn-ghost btn-sm" onclick="editResident(${r.id})">Edit</button>
               <button class="btn btn-danger btn-sm" onclick="deleteResident(${r.id}, '${esc(fullName)}')">Delete</button>
             </div>
@@ -1140,6 +1382,26 @@
         `;
       }).join("");
     }
+
+    window.toggleResidentActive = async function(id, nextActive) {
+      try {
+        const res = await fetch(`/api/residents/${id}/active`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ is_active: Boolean(nextActive) }),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const updated = data.resident;
+        if (updated) {
+          residentsCache = residentsCache.map((r) => (r.id === id ? updated : r));
+          renderResidents();
+          populateResidentSelect();
+        } else {
+          await loadResidents(document.getElementById("searchInput").value);
+        }
+      } catch (_) {}
+    };
 
     function populateResidentSelect() {
       const select = document.getElementById("alertResident");
@@ -1151,7 +1413,8 @@
       select.innerHTML = residentsCache.map((r) => {
         const name = `${r.first_name} ${r.last_name}`.trim();
         const apt = r.apartment ? `Apt ${r.apartment} — ` : "";
-        return `<option value="${r.id}">${esc(apt + name)} (+${esc(r.phone)})</option>`;
+        const tag = Number(r.is_active ?? 1) === 0 ? " [INACTIVE]" : "";
+        return `<option value="${r.id}">${esc(apt + name + tag)} (+${esc(r.phone)})</option>`;
       }).join("");
       if (current && [...select.options].some((o) => o.value === current)) {
         select.value = current;
@@ -1308,7 +1571,7 @@
                 <div class="meta-line">
                   For <strong>${esc(l.resident_name)}</strong>${l.apartment ? ` (Apt ${esc(l.apartment)})` : ""}${l.recipient_phone ? ` • +${esc(l.recipient_phone)}` : ""}
                 </div>
-                ${l.face_detail ? `<div class="${l.face_status === "name_mismatch" ? "face-pill-warn" : "face-pill-ok"}">${esc(l.face_detail)}</div>` : ""}
+                ${l.face_detail ? `<div class="${["name_mismatch", "suspicious", "watchlist", "theft", "detained"].includes(l.face_status) ? "face-pill-warn" : "face-pill-ok"}">${esc(l.face_detail)}</div>` : ""}
               </div>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
@@ -1610,25 +1873,422 @@
         list.innerHTML = `<div class="empty" style="grid-column:1/-1;">No enrolled faces yet. Use Enroll Face ID above or complete a visitor check-in at the kiosk!</div>`;
         return;
       }
-      list.innerHTML = faces.map((f) => `
-        <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+      const VISITOR_STATUS_META = {
+        normal:     { badge: "",            cls: "" },
+        recurring:  { badge: "RECURRENTE",  cls: "badge-recurring" },
+        watchlist:  { badge: "EN VELA",     cls: "badge-watchlist" },
+        suspicious: { badge: "SOSPECHOSO",  cls: "badge-suspicious" },
+        theft:      { badge: "ROBO",        cls: "badge-theft" },
+        detained:   { badge: "DETENIDO",    cls: "badge-detained" },
+      };
+      list.innerHTML = faces.map((f) => {
+        const vStatus = (f.visitor_status || "normal").toLowerCase();
+        const meta = VISITOR_STATUS_META[vStatus] || VISITOR_STATUS_META.normal;
+        const cardCls = f.role === "visitor" && vStatus !== "normal" ? ` card-${vStatus}` : "";
+        const statusBadge = f.role === "visitor" && meta.badge
+          ? `<span class="badge ${meta.cls}">${meta.badge}</span>`
+          : "";
+        const statusDropdown = f.role === "visitor" ? `
+          <div>
+            <select class="vstatus-select st-${esc(vStatus)}" onchange="setVisitorStatus(${f.id}, this.value)" aria-label="Visitor security status">
+              <option value="normal"${vStatus === "normal" ? " selected" : ""}>Estado: Normal</option>
+              <option value="recurring"${vStatus === "recurring" ? " selected" : ""}>✓ Visitante Recurrente</option>
+              <option value="watchlist"${vStatus === "watchlist" ? " selected" : ""}>👁 En Vela / Observación</option>
+              <option value="suspicious"${vStatus === "suspicious" ? " selected" : ""}>⚠ Sospechoso</option>
+              <option value="theft"${vStatus === "theft" ? " selected" : ""}>🚨 Robo</option>
+              <option value="detained"${vStatus === "detained" ? " selected" : ""}>🚔 Detenido</option>
+            </select>
+          </div>` : "";
+        return `
+        <div class="card${cardCls}" style="display:flex; flex-direction:column; gap:10px;">
           <div style="display:flex; gap:12px; align-items:center;">
-            ${f.photo_data ? `<img class="snap-thumb" src="${f.photo_data}" alt="${esc(f.label)}" title="Click to view full size" onclick="openPhotoLightbox(this.src, '${esc(f.label)}', '${esc(f.role.toUpperCase() + (f.phone ? " • +" + f.phone : "") + (f.notes ? " • " + f.notes : ""))}')" />` : `<div class="snap-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:0.75rem;cursor:default;">No Photo</div>`}
+            ${f.photo_data ? `<img class="snap-thumb" src="${f.photo_data}" alt="${esc(f.label)}" title="Click to view full size" onclick="openPhotoLightbox(this.src, '${esc(f.label)}', '${esc(f.role.toUpperCase() + (meta.badge ? " • " + meta.badge : "") + " • " + formatPhotoDateTime(f.created_at) + (f.phone ? " • +" + f.phone : "") + (f.notes ? " • " + f.notes : ""))}')" />` : `<div class="snap-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:0.75rem;cursor:default;">No Photo</div>`}
             <div style="min-width:0; flex:1;">
               <div class="card-title" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(f.label)}</div>
-              <span class="badge ${f.role === "resident" ? "approved" : "awaiting_approval"}" style="margin-top:4px; display:inline-block;">${esc(f.role.toUpperCase())}</span>
+              <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+                <span class="badge ${f.role === "resident" ? "approved" : "awaiting_approval"}">${esc(f.role.toUpperCase())}</span>
+                ${statusBadge}
+              </div>
               ${f.phone ? `<div class="meta-line" style="font-size:0.78rem; margin-top:4px;">+${esc(f.phone)}</div>` : ""}
               ${f.notes ? `<div class="meta-line" style="font-size:0.76rem; margin-top:2px;">${esc(f.notes)}</div>` : ""}
-              <div class="meta-line" style="font-size:0.74rem; margin-top:4px;">${new Date(f.created_at).toLocaleDateString()}</div>
+              <div class="meta-line" style="font-size:0.74rem; margin-top:4px;">${esc(formatPhotoDateTime(f.created_at))}</div>
             </div>
           </div>
+          ${statusDropdown}
+          ${renderAttachmentsBlock(f)}
           <div class="card-actions" style="margin-top:auto;">
             <button class="btn btn-primary btn-sm" onclick="openEditFaceModal(${f.id})">Edit / Photo</button>
             <button class="btn btn-danger btn-sm" onclick="deleteFace(${f.id}, '${esc(f.label)}')">Delete</button>
           </div>
         </div>
-      `).join("");
+      `;
+      }).join("");
     }
+
+    function formatFileSize(bytes) {
+      const b = Number(bytes || 0);
+      if (b < 1024) return `${b} B`;
+      if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+      return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function fileIconForMime(mime, name) {
+      const m = (mime || "").toLowerCase();
+      const n = (name || "").toLowerCase();
+      if (m.includes("pdf") || n.endsWith(".pdf")) return "📄";
+      if (m.startsWith("image/")) return "🖼";
+      if (m.startsWith("video/")) return "🎬";
+      return "📎";
+    }
+
+    function renderAttachmentsBlock(f) {
+      const atts = f.attachments || [];
+      const itemsHtml = atts.map((a) => {
+        const icon = fileIconForMime(a.mime_type, a.filename);
+        const isImg = (a.mime_type || "").toLowerCase().startsWith("image/");
+        const url = `/api/attachments/${a.id}`;
+        const openAttr = isImg
+          ? `href="${url}" onclick="event.preventDefault(); openPhotoLightbox('${url}', '${esc(a.filename)}', '${esc(formatPhotoDateTime(a.created_at) + " • " + formatFileSize(a.size_bytes))}');"`
+          : `href="${url}" target="_blank" rel="noopener"`;
+        return `
+          <div class="att-item">
+            <span>${icon}</span>
+            <a class="att-link" ${openAttr} title="${esc(a.filename)} (${esc(formatFileSize(a.size_bytes))})">${esc(a.filename)}</a>
+            <span style="color:var(--muted); font-size:0.7rem; flex-shrink:0;">${esc(formatFileSize(a.size_bytes))}</span>
+            <button type="button" class="att-del" onclick="deleteAttachment(${a.id})" title="Eliminar archivo">×</button>
+          </div>`;
+      }).join("");
+      return `
+        <div class="att-section">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <span style="font-size:0.72rem; font-weight:700; color:#cbd5e1; text-transform:uppercase; letter-spacing:0.04em;">
+              Archivos / Evidencia (${atts.length})
+            </span>
+            <button type="button" class="btn btn-ghost btn-sm" style="padding:4px 9px; font-size:0.74rem;" onclick="triggerAttachmentUpload(${f.id})">📎 Subir PDF / Foto / Video</button>
+          </div>
+          <div class="record-saved-msg" id="attMsg-${f.id}"></div>
+          ${atts.length ? `<div class="att-list">${itemsHtml}</div>` : ""}
+        </div>`;
+    }
+
+    let pendingAttachmentFaceId = null;
+    const sharedAttInput = document.createElement("input");
+    sharedAttInput.type = "file";
+    sharedAttInput.accept = "application/pdf,image/*,video/*,.doc,.docx,.txt";
+    sharedAttInput.style.display = "none";
+    document.body.appendChild(sharedAttInput);
+
+    window.triggerAttachmentUpload = function(faceId) {
+      pendingAttachmentFaceId = faceId;
+      sharedAttInput.value = "";
+      sharedAttInput.click();
+    };
+
+    sharedAttInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      const faceId = pendingAttachmentFaceId;
+      if (!file || !faceId) return;
+      const msgEls = document.querySelectorAll(`[id="attMsg-${faceId}"]`);
+      const setMsg = (txt, isErr = false) => {
+        msgEls.forEach((el) => {
+          el.textContent = txt;
+          el.style.color = isErr ? "#fca5a5" : "#6ee7b7";
+        });
+      };
+      if (file.size > 15 * 1024 * 1024) {
+        setMsg("El archivo excede el límite de 15 MB.", true);
+        return;
+      }
+      setMsg(`Subiendo ${file.name}...`);
+      try {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("No se pudo leer el archivo."));
+          reader.readAsDataURL(file);
+        });
+        const res = await fetch(`/api/faces/${faceId}/attachments`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            filename: file.name,
+            mime_type: file.type || "application/octet-stream",
+            data_b64: dataUrl,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Error al subir archivo.");
+        setMsg("✓ Archivo guardado");
+        await loadFaces();
+        await loadSecurityAlerts(true);
+      } catch (err) {
+        setMsg(err.message || "Error al subir archivo.", true);
+      }
+    });
+
+    window.deleteAttachment = async function(attId) {
+      if (!confirm("¿Eliminar este archivo de evidencia?")) return;
+      try {
+        const res = await fetch(`/api/attachments/${attId}`, { method: "DELETE" });
+        if (!res.ok) return;
+        await loadFaces();
+        await loadSecurityAlerts(true);
+      } catch (_) {}
+    };
+
+    window.setVisitorStatus = async function(id, nextStatus) {
+      try {
+        const res = await fetch(`/api/faces/${id}/status`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ visitor_status: nextStatus }),
+        });
+        if (!res.ok) return;
+        await loadFaces();
+        await loadSecurityAlerts(true);
+      } catch (_) {}
+    };
+
+    function formatPhotoDateTime(isoStr) {
+      if (!isoStr) return "Fecha desconocida";
+      const d = new Date(isoStr);
+      if (Number.isNaN(d.getTime())) return String(isoStr);
+      return d.toLocaleString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    }
+
+    const FLAG_STATUSES = new Set(["theft", "detained", "suspicious", "watchlist"]);
+    const INCIDENT_STATUSES = new Set(["theft", "detained", "suspicious", "watchlist", "name_mismatch"]);
+    const FLAG_LABELS = {
+      theft: { title: "ROBO", cls: "badge-theft" },
+      detained: { title: "DETENIDO", cls: "badge-detained" },
+      suspicious: { title: "SOSPECHOSO", cls: "badge-suspicious" },
+      watchlist: { title: "EN VELA", cls: "badge-watchlist" },
+      name_mismatch: { title: "ALERTA ROSTRO", cls: "badge-suspicious" },
+    };
+
+    async function loadSecurityAlerts(forceRender = false) {
+      try {
+        const [facesRes, logsRes] = await Promise.all([
+          fetch("/api/faces"),
+          fetch("/api/logs"),
+        ]);
+        if (!facesRes.ok || !logsRes.ok) return;
+        const facesData = await facesRes.json();
+        const logsData = await logsRes.json();
+        const faces = facesData.faces || [];
+        const logs = logsData.logs || [];
+
+        const flaggedFaces = faces.filter(
+          (f) => f.role === "visitor" && FLAG_STATUSES.has((f.visitor_status || "").toLowerCase())
+        );
+        const flaggedLogs = logs.filter(
+          (l) => INCIDENT_STATUSES.has((l.face_status || "").toLowerCase())
+        );
+
+        const totalCount = flaggedLogs.length + flaggedFaces.length;
+        ["alertCountBadge", "mobileAlertCountBadge"].forEach((bid) => {
+          const el = document.getElementById(bid);
+          if (!el) return;
+          el.textContent = String(totalCount);
+          el.classList.toggle("show", totalCount > 0);
+        });
+
+        // If user is actively typing inside a record textarea in Security Alerts, update counters/banner only (never wipe typing!)
+        const activeEl = document.activeElement;
+        const isTypingInAlerts = !forceRender && activeEl && activeEl.tagName === "TEXTAREA" && activeEl.closest && activeEl.closest("#view-alerts");
+
+        const findLatestVisit = (face) => {
+          const lbl = (face.label || "").trim().toLowerCase();
+          return logs.find((l) => {
+            if (face.photo_data && l.photo_data && face.photo_data === l.photo_data) return true;
+            return lbl && (l.visitor_name || "").trim().toLowerCase() === lbl;
+          }) || null;
+        };
+
+        // Update live top-of-dashboard security flash banner
+        const flash = document.getElementById("securityFlashBanner");
+        const flashImg = document.getElementById("securityFlashImg");
+        const flashTitle = document.getElementById("securityFlashTitle");
+        const flashSub = document.getElementById("securityFlashSub");
+        if (flaggedLogs.length > 0) {
+          const latest = flaggedLogs[0];
+          const meta = FLAG_LABELS[(latest.face_status || "").toLowerCase()] || { title: "ALERTA" };
+          flashTitle.textContent = `🚨 ${meta.title}: Visitante ${latest.visitor_name} — Residente: ${latest.resident_name}${latest.apartment ? " (Apt " + latest.apartment + ")" : ""}`;
+          flashSub.textContent = `Foto capturada: ${formatPhotoDateTime(latest.created_at)}`;
+          if (latest.photo_data) {
+            flashImg.src = latest.photo_data;
+            flashImg.style.display = "block";
+          } else {
+            flashImg.style.display = "none";
+          }
+          flash.classList.add("show");
+        } else if (flaggedFaces.length > 0) {
+          const latest = flaggedFaces[0];
+          const meta = FLAG_LABELS[(latest.visitor_status || "").toLowerCase()] || { title: "ALERTA" };
+          const lastVisit = findLatestVisit(latest);
+          const visitInfo = lastVisit
+            ? ` • Visitó a ${lastVisit.resident_name}${lastVisit.apartment ? " (Apt " + lastVisit.apartment + ")" : ""}`
+            : "";
+          flashTitle.textContent = `⚠ ${flaggedFaces.length} visitante(s) en alerta — ${meta.title}: ${latest.label}`;
+          flashSub.textContent = `Foto: ${formatPhotoDateTime(lastVisit ? lastVisit.created_at : latest.created_at)}${visitInfo}${latest.notes ? " • " + latest.notes : ""}`;
+          if (latest.photo_data) {
+            flashImg.src = latest.photo_data;
+            flashImg.style.display = "block";
+          } else {
+            flashImg.style.display = "none";
+          }
+          flash.classList.add("show");
+        } else {
+          flash.classList.remove("show");
+        }
+
+        if (isTypingInAlerts) return;
+
+        // Render Gate Security Detections list
+        const incList = document.getElementById("securityIncidentsList");
+        if (incList) {
+          if (!flaggedLogs.length) {
+            incList.innerHTML = `<div class="empty">Sin detecciones de robo o sospechosos en el portón todavía.</div>`;
+          } else {
+            incList.innerHTML = flaggedLogs.map((l) => {
+              const st = (l.face_status || "").toLowerCase();
+              const meta = FLAG_LABELS[st] || { title: "ALERTA", cls: "badge-suspicious" };
+              const dtStr = formatPhotoDateTime(l.created_at);
+              return `
+                <div class="card card-${esc(st === "name_mismatch" ? "suspicious" : st)}">
+                  <div class="card-head">
+                    <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                      ${l.photo_data ? `<img class="snap-thumb" src="${l.photo_data}" alt="${esc(l.visitor_name)}" title="Click to view full size" onclick="openPhotoLightbox(this.src, '${esc(meta.title + ": " + l.visitor_name)}', '${esc("Visitó a: " + l.resident_name + (l.apartment ? " (Apt " + l.apartment + ")" : "") + " • Foto: " + dtStr)}')" />` : ""}
+                      <div style="min-width:0;">
+                        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                          <span class="badge ${meta.cls}">${meta.title}</span>
+                          <span class="card-title">Visitante: ${esc(l.visitor_name)}</span>
+                        </div>
+                        <div class="photo-timestamp">Foto: ${esc(dtStr)}</div>
+                        <div class="meta-line" style="margin-top:4px;">
+                          Residente visitado: <strong>${esc(l.resident_name)}</strong>${l.apartment ? ` (Apt ${esc(l.apartment)})` : ""}
+                        </div>
+                        ${l.face_detail ? `<div class="face-pill-warn">${esc(l.face_detail)}</div>` : ""}
+                      </div>
+                    </div>
+                    <span class="badge ${esc(l.gate_status)}">${esc(l.gate_status.replace("_", " ").toUpperCase())}</span>
+                  </div>
+                  <div class="record-box">
+                    <label for="logRecord-${l.id}">Récord / Qué hizo esta persona</label>
+                    <textarea id="logRecord-${l.id}" placeholder="Escriba los detalles del incidente para dejar récord permanente...">${esc(l.notes || "")}</textarea>
+                    <div class="record-actions">
+                      <span class="record-saved-msg" id="logRecordMsg-${l.id}"></span>
+                      <button type="button" class="btn btn-primary btn-sm" onclick="saveLogRecord(${l.id})">Guardar Récord</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join("");
+          }
+        }
+
+        // Render Flagged Visitors in Face Database
+        const flagList = document.getElementById("flaggedVisitorsList");
+        if (flagList) {
+          if (!flaggedFaces.length) {
+            flagList.innerHTML = `<div class="empty" style="grid-column:1/-1;">Ningún visitante marcado como Robo, Sospechoso, Detenido o En Vela.</div>`;
+          } else {
+            flagList.innerHTML = flaggedFaces.map((f) => {
+              const vStatus = (f.visitor_status || "normal").toLowerCase();
+              const meta = FLAG_LABELS[vStatus] || { title: "ALERTA", cls: "badge-suspicious" };
+              const lastVisit = findLatestVisit(f);
+              const dtStr = formatPhotoDateTime(lastVisit ? lastVisit.created_at : f.created_at);
+              const visitedLine = lastVisit
+                ? `<div class="meta-line" style="font-size:0.8rem; margin-top:4px;">Visitó a: <strong>${esc(lastVisit.resident_name)}</strong>${lastVisit.apartment ? ` (Apt ${esc(lastVisit.apartment)})` : ""}</div>`
+                : "";
+              const visitCaption = lastVisit
+                ? ` • Visitó a ${lastVisit.resident_name}${lastVisit.apartment ? " (Apt " + lastVisit.apartment + ")" : ""}`
+                : "";
+              return `
+                <div class="card card-${esc(vStatus)}" style="display:flex; flex-direction:column; gap:10px;">
+                  <div style="display:flex; gap:12px; align-items:center;">
+                    ${f.photo_data ? `<img class="snap-thumb" src="${f.photo_data}" alt="${esc(f.label)}" title="Click to view full size" onclick="openPhotoLightbox(this.src, '${esc(meta.title + ": " + f.label)}', '${esc("Foto: " + dtStr + visitCaption + (f.phone ? " • +" + f.phone : "") + (f.notes ? " • " + f.notes : ""))}')" />` : `<div class="snap-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:0.75rem;">No Photo</div>`}
+                    <div style="min-width:0; flex:1;">
+                      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                        <span class="badge ${meta.cls}">${meta.title}</span>
+                      </div>
+                      <div class="card-title" style="margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Visitante: ${esc(f.label)}</div>
+                      <div class="photo-timestamp">Foto: ${esc(dtStr)}</div>
+                      ${visitedLine}
+                      ${f.phone ? `<div class="meta-line" style="font-size:0.78rem; margin-top:4px;">+${esc(f.phone)}</div>` : ""}
+                    </div>
+                  </div>
+                  <select class="vstatus-select st-${esc(vStatus)}" onchange="setVisitorStatus(${f.id}, this.value)" aria-label="Change security status">
+                    <option value="normal">Quitar alerta (Normal)</option>
+                    <option value="recurring">✓ Visitante Recurrente</option>
+                    <option value="watchlist"${vStatus === "watchlist" ? " selected" : ""}>👁 En Vela / Observación</option>
+                    <option value="suspicious"${vStatus === "suspicious" ? " selected" : ""}>⚠ Sospechoso</option>
+                    <option value="theft"${vStatus === "theft" ? " selected" : ""}>🚨 Robo</option>
+                    <option value="detained"${vStatus === "detained" ? " selected" : ""}>🚔 Detenido</option>
+                  </select>
+                  ${renderAttachmentsBlock(f)}
+                  <div class="record-box" style="margin-top:2px;">
+                    <label for="faceRecord-${f.id}">Récord / Qué hizo esta persona</label>
+                    <textarea id="faceRecord-${f.id}" placeholder="Escriba qué pasó, descripción, querella o notas para dejar récord...">${esc(f.notes || "")}</textarea>
+                    <div class="record-actions">
+                      <span class="record-saved-msg" id="faceRecordMsg-${f.id}"></span>
+                      <button type="button" class="btn btn-primary btn-sm" onclick="saveFaceRecord(${f.id})">Guardar Récord</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join("");
+          }
+        }
+      } catch (_) {}
+    }
+
+    window.saveFaceRecord = async function(id) {
+      const ta = document.getElementById(`faceRecord-${id}`);
+      const msg = document.getElementById(`faceRecordMsg-${id}`);
+      if (!ta) return;
+      if (msg) msg.textContent = "Guardando...";
+      try {
+        const res = await fetch(`/api/faces/${id}/notes`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ notes: ta.value.trim() }),
+        });
+        if (!res.ok) throw new Error("Error");
+        if (msg) msg.textContent = "✓ Récord guardado";
+        setTimeout(() => { if (msg) msg.textContent = ""; }, 3000);
+      } catch (_) {
+        if (msg) msg.textContent = "Error al guardar";
+      }
+    };
+
+    window.saveLogRecord = async function(id) {
+      const ta = document.getElementById(`logRecord-${id}`);
+      const msg = document.getElementById(`logRecordMsg-${id}`);
+      if (!ta) return;
+      if (msg) msg.textContent = "Guardando...";
+      try {
+        const res = await fetch(`/api/logs/${id}/notes`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ notes: ta.value.trim() }),
+        });
+        if (!res.ok) throw new Error("Error");
+        if (msg) msg.textContent = "✓ Récord guardado";
+        setTimeout(() => { if (msg) msg.textContent = ""; }, 3000);
+      } catch (_) {
+        if (msg) msg.textContent = "Error al guardar";
+      }
+    };
+
+    document.getElementById("refreshAlertsBtn").addEventListener("click", loadSecurityAlerts);
 
     const editFaceModal = document.getElementById("editFaceModal");
     window.openEditFaceModal = function(id) {
@@ -2497,6 +3157,7 @@
       loadVoices();
       loadStatus(false);
       loadResidents();
+      loadSecurityAlerts();
     }
 
     document.getElementById("pinForm").addEventListener("submit", async (e) => {
@@ -2520,10 +3181,11 @@
 
     bootApp();
 
-    // Auto-refresh stats, Gate Log, and AI Kiosk live decision every 3 seconds
+    // Auto-refresh stats, Gate Log, Security Alerts, and AI Kiosk live decision every 3 seconds
     setInterval(() => {
       if (!appUnlocked) return;
       loadStatus(false);
+      loadSecurityAlerts();
       checkKioskDecision();
       if (document.getElementById("view-logs").classList.contains("active")) {
         loadLogs();

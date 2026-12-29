@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -214,6 +215,18 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
                 created_at TEXT NOT NULL
             )
             """,
+            f"""
+            CREATE TABLE IF NOT EXISTS face_attachments (
+                id {id_col},
+                face_profile_id INTEGER NOT NULL REFERENCES face_profiles(id) ON DELETE CASCADE,
+                filename TEXT NOT NULL,
+                mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+                size_bytes INTEGER NOT NULL DEFAULT 0,
+                file_b64 TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """,
         ]
         for stmt in statements:
             cur = db.execute(stmt)
@@ -224,6 +237,7 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
         migrations = {
             "residents": (
                 ("notify_channels", "TEXT NOT NULL DEFAULT 'whatsapp'"),
+                ("is_active", "INTEGER NOT NULL DEFAULT 1"),
             ),
             "visitor_logs": (
                 ("photo_data", "TEXT NOT NULL DEFAULT ''"),
@@ -233,6 +247,7 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
             "face_profiles": (
                 ("phone", "TEXT NOT NULL DEFAULT ''"),
                 ("notes", "TEXT NOT NULL DEFAULT ''"),
+                ("visitor_status", "TEXT NOT NULL DEFAULT 'normal'"),
             ),
         }
         if db.is_pg:
@@ -285,22 +300,34 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
             )
 
 
-def list_residents(search: str = "", db_path: Path | None = None) -> list[dict[str, Any]]:
+def list_residents(
+    search: str = "", active_only: bool = False, db_path: Path | None = None
+) -> list[dict[str, Any]]:
     query = search.strip().lower()
+    active_clause = "COALESCE(is_active, 1) = 1"
     with get_connection(db_path) as db:
         if query:
             like = f"%{query}%"
+            where = (
+                "(lower(first_name || ' ' || last_name) LIKE ? "
+                "OR lower(apartment) LIKE ? "
+                "OR lower(address) LIKE ? "
+                "OR lower(phone) LIKE ? "
+                "OR lower(email) LIKE ?)"
+            )
+            if active_only:
+                where = f"{active_clause} AND {where}"
             return db.fetchall(
-                """
+                f"""
                 SELECT * FROM residents
-                WHERE lower(first_name || ' ' || last_name) LIKE ?
-                   OR lower(apartment) LIKE ?
-                   OR lower(address) LIKE ?
-                   OR lower(phone) LIKE ?
-                   OR lower(email) LIKE ?
+                WHERE {where}
                 ORDER BY apartment ASC, first_name ASC, last_name ASC
                 """,
                 (like, like, like, like, like),
+            )
+        if active_only:
+            return db.fetchall(
+                f"SELECT * FROM residents WHERE {active_clause} ORDER BY apartment ASC, first_name ASC, last_name ASC"
             )
         return db.fetchall(
             "SELECT * FROM residents ORDER BY apartment ASC, first_name ASC, last_name ASC"
@@ -321,6 +348,7 @@ def create_resident(data: dict[str, Any], db_path: Path | None = None) -> dict[s
     email = (data.get("email") or "").strip()
     notes = (data.get("notes") or "").strip()
     notify_channels = normalize_notify_channels(data.get("notify_channels", "whatsapp"))
+    is_active = 1 if bool(data.get("is_active", True)) else 0
 
     if not first_name:
         raise ValueError("First name is required.")
@@ -342,6 +370,7 @@ def create_resident(data: dict[str, Any], db_path: Path | None = None) -> dict[s
                 "email",
                 "notes",
                 "notify_channels",
+                "is_active",
                 "created_at",
                 "updated_at",
             ],
@@ -354,6 +383,7 @@ def create_resident(data: dict[str, Any], db_path: Path | None = None) -> dict[s
                 email,
                 notes,
                 notify_channels,
+                is_active,
                 now,
                 now,
             ),
@@ -377,6 +407,7 @@ def update_resident(
     notify_channels = normalize_notify_channels(
         data.get("notify_channels", existing.get("notify_channels", "whatsapp"))
     )
+    is_active = 1 if bool(data.get("is_active", existing.get("is_active", 1))) else 0
 
     if not first_name:
         raise ValueError("First name is required.")
@@ -398,6 +429,7 @@ def update_resident(
                    email = ?,
                    notes = ?,
                    notify_channels = ?,
+                   is_active = ?,
                    updated_at = ?
              WHERE id = ?
             """,
@@ -410,6 +442,7 @@ def update_resident(
                 email,
                 notes,
                 notify_channels,
+                is_active,
                 now,
                 resident_id,
             ),
@@ -417,6 +450,25 @@ def update_resident(
         if db.is_pg:
             cur.close()
         db.commit()
+        return db.fetchone("SELECT * FROM residents WHERE id = ?", (resident_id,))
+
+
+def set_resident_active(
+    resident_id: int, is_active: bool, db_path: Path | None = None
+) -> dict[str, Any] | None:
+    now = _utc_now()
+    val = 1 if is_active else 0
+    with get_connection(db_path) as db:
+        cur = db.execute(
+            "UPDATE residents SET is_active = ?, updated_at = ? WHERE id = ?",
+            (val, now, resident_id),
+        )
+        updated = cur.rowcount
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        if updated == 0:
+            return None
         return db.fetchone("SELECT * FROM residents WHERE id = ?", (resident_id,))
 
 
@@ -527,6 +579,23 @@ def find_latest_pending_log_by_phone(
             """,
             (clean,),
         )
+
+
+def update_visitor_log_notes(
+    log_id: int, notes: str, db_path: Path | None = None
+) -> dict[str, Any] | None:
+    clean_notes = (notes or "").strip()[:2000]
+    with get_connection(db_path) as db:
+        cur = db.execute(
+            "UPDATE visitor_logs SET notes = ? WHERE id = ?", (clean_notes, log_id)
+        )
+        updated = cur.rowcount
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        if updated == 0:
+            return None
+        return db.fetchone("SELECT * FROM visitor_logs WHERE id = ?", (log_id,))
 
 
 def update_gate_status(
@@ -672,6 +741,21 @@ def _sanitize_photo_data(raw: str | None) -> str:
     return val
 
 
+VALID_VISITOR_STATUSES = (
+    "normal",
+    "recurring",
+    "watchlist",
+    "suspicious",
+    "theft",
+    "detained",
+)
+
+
+def normalize_visitor_status(raw: Any) -> str:
+    val = str(raw or "normal").strip().lower()
+    return val if val in VALID_VISITOR_STATUSES else "normal"
+
+
 def create_face_profile(
     label: str,
     descriptor: list[float],
@@ -680,6 +764,7 @@ def create_face_profile(
     photo_data: str = "",
     phone: str = "",
     notes: str = "",
+    visitor_status: str = "normal",
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     clean_label = (label or "").strip()
@@ -689,7 +774,8 @@ def create_face_profile(
     vec = _normalize_descriptor(descriptor)
     clean_photo = _sanitize_photo_data(photo_data)
     clean_phone = sanitize_phone(phone) if phone else ""
-    clean_notes = (notes or "").strip()[:240]
+    clean_notes = (notes or "").strip()[:2000]
+    clean_status = normalize_visitor_status(visitor_status)
     now = _utc_now()
     with get_connection(db_path) as db:
         row = db.insert_and_fetch(
@@ -700,6 +786,7 @@ def create_face_profile(
                 "resident_id",
                 "phone",
                 "notes",
+                "visitor_status",
                 "descriptor_json",
                 "photo_data",
                 "created_at",
@@ -710,6 +797,7 @@ def create_face_profile(
                 resident_id,
                 clean_phone,
                 clean_notes,
+                clean_status,
                 json.dumps(vec),
                 clean_photo,
                 now,
@@ -755,9 +843,14 @@ def update_face_profile(
         clean_phone = existing.get("phone", "")
 
     if "notes" in data:
-        clean_notes = (data.get("notes") or "").strip()[:240]
+        clean_notes = (data.get("notes") or "").strip()[:2000]
     else:
         clean_notes = existing.get("notes", "")
+
+    if "visitor_status" in data:
+        clean_status = normalize_visitor_status(data.get("visitor_status"))
+    else:
+        clean_status = normalize_visitor_status(existing.get("visitor_status", "normal"))
 
     descriptor_json = existing["descriptor_json"]
     if data.get("descriptor") is not None:
@@ -778,6 +871,7 @@ def update_face_profile(
                    resident_id = ?,
                    phone = ?,
                    notes = ?,
+                   visitor_status = ?,
                    descriptor_json = ?,
                    photo_data = ?
              WHERE id = ?
@@ -788,6 +882,7 @@ def update_face_profile(
                 clean_rid,
                 clean_phone,
                 clean_notes,
+                clean_status,
                 descriptor_json,
                 photo_data,
                 profile_id,
@@ -800,6 +895,48 @@ def update_face_profile(
     if updated:
         updated.pop("descriptor_json", None)
     return updated
+
+
+def set_face_visitor_status(
+    profile_id: int, visitor_status: str, db_path: Path | None = None
+) -> dict[str, Any] | None:
+    clean_status = normalize_visitor_status(visitor_status)
+    with get_connection(db_path) as db:
+        cur = db.execute(
+            "UPDATE face_profiles SET visitor_status = ? WHERE id = ?",
+            (clean_status, profile_id),
+        )
+        updated = cur.rowcount
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        if updated == 0:
+            return None
+        row = db.fetchone("SELECT * FROM face_profiles WHERE id = ?", (profile_id,))
+    if row:
+        row.pop("descriptor_json", None)
+    return row
+
+
+def update_face_notes(
+    profile_id: int, notes: str, db_path: Path | None = None
+) -> dict[str, Any] | None:
+    clean_notes = (notes or "").strip()[:2000]
+    with get_connection(db_path) as db:
+        cur = db.execute(
+            "UPDATE face_profiles SET notes = ? WHERE id = ?",
+            (clean_notes, profile_id),
+        )
+        updated = cur.rowcount
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        if updated == 0:
+            return None
+        row = db.fetchone("SELECT * FROM face_profiles WHERE id = ?", (profile_id,))
+    if row:
+        row.pop("descriptor_json", None)
+    return row
 
 
 def list_face_profiles(
@@ -816,6 +953,109 @@ def list_face_profiles(
 def delete_face_profile(profile_id: int, db_path: Path | None = None) -> bool:
     with get_connection(db_path) as db:
         cur = db.execute("DELETE FROM face_profiles WHERE id = ?", (profile_id,))
+        deleted = cur.rowcount > 0
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return deleted
+
+
+MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024  # 15 MB per file
+
+
+def _sanitize_filename(raw: str) -> str:
+    base = Path(str(raw or "evidence")).name.strip()
+    clean = re.sub(r"[^A-Za-z0-9._\-\s()]", "_", base)[:140].strip(" .")
+    return clean or "evidence_file"
+
+
+def create_face_attachment(
+    face_profile_id: int,
+    filename: str,
+    mime_type: str,
+    raw_bytes: bytes,
+    note: str = "",
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    if not raw_bytes:
+        raise ValueError("Uploaded file is empty.")
+    if len(raw_bytes) > MAX_ATTACHMENT_BYTES:
+        raise ValueError("File exceeds maximum size of 15 MB.")
+    prof = get_face_profile(face_profile_id, include_descriptor=False, db_path=db_path)
+    if not prof:
+        raise ValueError("Visitor/face profile not found.")
+    clean_name = _sanitize_filename(filename)
+    clean_mime = (mime_type or "application/octet-stream").strip()[:120]
+    clean_note = (note or "").strip()[:500]
+    encoded = base64.b64encode(raw_bytes).decode("ascii")
+    now = _utc_now()
+    with get_connection(db_path) as db:
+        row = db.insert_and_fetch(
+            "face_attachments",
+            [
+                "face_profile_id",
+                "filename",
+                "mime_type",
+                "size_bytes",
+                "file_b64",
+                "note",
+                "created_at",
+            ],
+            (
+                int(face_profile_id),
+                clean_name,
+                clean_mime,
+                len(raw_bytes),
+                encoded,
+                clean_note,
+                now,
+            ),
+        )
+    row.pop("file_b64", None)
+    return row
+
+
+def list_face_attachments(
+    face_profile_id: int | None = None, db_path: Path | None = None
+) -> list[dict[str, Any]]:
+    with get_connection(db_path) as db:
+        if face_profile_id is not None:
+            return db.fetchall(
+                """
+                SELECT id, face_profile_id, filename, mime_type, size_bytes, note, created_at
+                  FROM face_attachments
+                 WHERE face_profile_id = ?
+                 ORDER BY id DESC
+                """,
+                (int(face_profile_id),),
+            )
+        return db.fetchall(
+            """
+            SELECT id, face_profile_id, filename, mime_type, size_bytes, note, created_at
+              FROM face_attachments
+             ORDER BY id DESC
+            """
+        )
+
+
+def get_face_attachment_bytes(
+    attachment_id: int, db_path: Path | None = None
+) -> tuple[dict[str, Any], bytes] | None:
+    with get_connection(db_path) as db:
+        row = db.fetchone("SELECT * FROM face_attachments WHERE id = ?", (int(attachment_id),))
+    if not row:
+        return None
+    raw_b64 = row.pop("file_b64", "")
+    try:
+        raw = base64.b64decode(raw_b64)
+    except Exception:
+        return None
+    return row, raw
+
+
+def delete_face_attachment(attachment_id: int, db_path: Path | None = None) -> bool:
+    with get_connection(db_path) as db:
+        cur = db.execute("DELETE FROM face_attachments WHERE id = ?", (int(attachment_id),))
         deleted = cur.rowcount > 0
         if db.is_pg:
             cur.close()
