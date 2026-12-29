@@ -194,6 +194,8 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
                 label TEXT NOT NULL,
                 role TEXT NOT NULL DEFAULT 'visitor',
                 resident_id INTEGER REFERENCES residents(id) ON DELETE SET NULL,
+                phone TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
                 descriptor_json TEXT NOT NULL,
                 photo_data TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
@@ -205,25 +207,33 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
             if db.is_pg:
                 cur.close()
 
-        # Safe column migrations for existing visitor_logs tables (Postgres + SQLite)
-        extra_cols = (
-            ("photo_data", "TEXT NOT NULL DEFAULT ''"),
-            ("face_status", "TEXT NOT NULL DEFAULT ''"),
-            ("face_detail", "TEXT NOT NULL DEFAULT ''"),
-        )
+        # Safe column migrations for existing tables (Postgres + SQLite)
+        migrations = {
+            "visitor_logs": (
+                ("photo_data", "TEXT NOT NULL DEFAULT ''"),
+                ("face_status", "TEXT NOT NULL DEFAULT ''"),
+                ("face_detail", "TEXT NOT NULL DEFAULT ''"),
+            ),
+            "face_profiles": (
+                ("phone", "TEXT NOT NULL DEFAULT ''"),
+                ("notes", "TEXT NOT NULL DEFAULT ''"),
+            ),
+        }
         if db.is_pg:
-            for col_name, col_def in extra_cols:
-                cur = db.execute(
-                    f"ALTER TABLE visitor_logs ADD COLUMN IF NOT EXISTS {col_name} {col_def}"
-                )
-                cur.close()
+            for tbl, cols in migrations.items():
+                for col_name, col_def in cols:
+                    cur = db.execute(
+                        f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col_name} {col_def}"
+                    )
+                    cur.close()
         else:
-            existing_cols = {
-                row["name"] for row in db.fetchall("PRAGMA table_info(visitor_logs)")
-            }
-            for col_name, col_def in extra_cols:
-                if col_name not in existing_cols:
-                    db.execute(f"ALTER TABLE visitor_logs ADD COLUMN {col_name} {col_def}")
+            for tbl, cols in migrations.items():
+                existing_cols = {
+                    row["name"] for row in db.fetchall(f"PRAGMA table_info({tbl})")
+                }
+                for col_name, col_def in cols:
+                    if col_name not in existing_cols:
+                        db.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} {col_def}")
         db.commit()
 
         count = db.fetchval("SELECT COUNT(*) FROM residents") or 0
@@ -620,6 +630,8 @@ def create_face_profile(
     role: str = "visitor",
     resident_id: int | None = None,
     photo_data: str = "",
+    phone: str = "",
+    notes: str = "",
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     clean_label = (label or "").strip()
@@ -628,15 +640,118 @@ def create_face_profile(
     clean_role = role if role in {"resident", "visitor"} else "visitor"
     vec = _normalize_descriptor(descriptor)
     clean_photo = _sanitize_photo_data(photo_data)
+    clean_phone = sanitize_phone(phone) if phone else ""
+    clean_notes = (notes or "").strip()[:240]
     now = _utc_now()
     with get_connection(db_path) as db:
         row = db.insert_and_fetch(
             "face_profiles",
-            ["label", "role", "resident_id", "descriptor_json", "photo_data", "created_at"],
-            (clean_label, clean_role, resident_id, json.dumps(vec), clean_photo, now),
+            [
+                "label",
+                "role",
+                "resident_id",
+                "phone",
+                "notes",
+                "descriptor_json",
+                "photo_data",
+                "created_at",
+            ],
+            (
+                clean_label,
+                clean_role,
+                resident_id,
+                clean_phone,
+                clean_notes,
+                json.dumps(vec),
+                clean_photo,
+                now,
+            ),
         )
     row.pop("descriptor_json", None)
     return row
+
+
+def get_face_profile(
+    profile_id: int, include_descriptor: bool = False, db_path: Path | None = None
+) -> dict[str, Any] | None:
+    with get_connection(db_path) as db:
+        row = db.fetchone("SELECT * FROM face_profiles WHERE id = ?", (profile_id,))
+    if row and not include_descriptor:
+        row.pop("descriptor_json", None)
+    return row
+
+
+def update_face_profile(
+    profile_id: int, data: dict[str, Any], db_path: Path | None = None
+) -> dict[str, Any] | None:
+    existing = get_face_profile(profile_id, include_descriptor=True, db_path=db_path)
+    if not existing:
+        return None
+
+    clean_label = (data.get("label", existing["label"]) or "").strip()
+    if not clean_label:
+        raise ValueError("Person name/label is required.")
+
+    raw_role = data.get("role", existing["role"])
+    clean_role = raw_role if raw_role in {"resident", "visitor"} else existing["role"]
+
+    if "resident_id" in data:
+        rid = data.get("resident_id")
+        clean_rid = int(rid) if rid not in (None, "") else None
+    else:
+        clean_rid = existing.get("resident_id")
+
+    if "phone" in data:
+        clean_phone = sanitize_phone(data.get("phone") or "")
+    else:
+        clean_phone = existing.get("phone", "")
+
+    if "notes" in data:
+        clean_notes = (data.get("notes") or "").strip()[:240]
+    else:
+        clean_notes = existing.get("notes", "")
+
+    descriptor_json = existing["descriptor_json"]
+    if data.get("descriptor") is not None:
+        descriptor_json = json.dumps(_normalize_descriptor(data["descriptor"]))
+
+    photo_data = existing.get("photo_data", "")
+    if data.get("photo_data"):
+        sanitized = _sanitize_photo_data(data["photo_data"])
+        if sanitized:
+            photo_data = sanitized
+
+    with get_connection(db_path) as db:
+        cur = db.execute(
+            """
+            UPDATE face_profiles
+               SET label = ?,
+                   role = ?,
+                   resident_id = ?,
+                   phone = ?,
+                   notes = ?,
+                   descriptor_json = ?,
+                   photo_data = ?
+             WHERE id = ?
+            """,
+            (
+                clean_label,
+                clean_role,
+                clean_rid,
+                clean_phone,
+                clean_notes,
+                descriptor_json,
+                photo_data,
+                profile_id,
+            ),
+        )
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        updated = db.fetchone("SELECT * FROM face_profiles WHERE id = ?", (profile_id,))
+    if updated:
+        updated.pop("descriptor_json", None)
+    return updated
 
 
 def list_face_profiles(

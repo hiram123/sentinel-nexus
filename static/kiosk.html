@@ -831,8 +831,10 @@
         sendError: "Problem alerting the resident. Please wait for security.",
         approvedSpeak: (v) => `Access approved for ${v}. Opening the gate now. Welcome!`,
         approvedMsg: (v) => `Access APPROVED for ${v}. Opening gate!`,
-        faceScanning: "Scanning face...",
-        faceCaptured: "Face captured for verification",
+        faceScanning: "Looking for human face...",
+        faceCaptured: "Human face verified & captured",
+        faceNotFoundTitle: "NO FACE DETECTED",
+        faceNotFoundSub: "No human face seen — look at the camera",
         faceWelcomeResident: (name) => `Welcome back, ${name}. Face verified. Opening the gate now!`,
         faceVerifiedResident: (name, pct) => `Resident verified: ${name} (${pct}%)`,
         faceRecognizedVisitor: (name, pct) => `Returning visitor: ${name} (${pct}%)`,
@@ -873,8 +875,10 @@
         sendError: "Hubo un problema alertando al residente. Espere a seguridad.",
         approvedSpeak: (v) => `Acceso aprobado para ${v}. Abriendo el portón ahora. ¡Bienvenido!`,
         approvedMsg: (v) => `¡Acceso APROBADO para ${v}! Abriendo portón.`,
-        faceScanning: "Escaneando rostro...",
-        faceCaptured: "Rostro capturado para verificación",
+        faceScanning: "Buscando rostro humano...",
+        faceCaptured: "Rostro humano detectado y capturado",
+        faceNotFoundTitle: "SIN ROSTRO HUMANO",
+        faceNotFoundSub: "No se detectó rostro — mire a la cámara",
         faceWelcomeResident: (name) => `Bienvenido de vuelta, ${name}. Rostro verificado. Abriendo el portón ahora.`,
         faceVerifiedResident: (name, pct) => `Residente verificado: ${name} (${pct}%)`,
         faceRecognizedVisitor: (name, pct) => `Visitante reconocido: ${name} (${pct}%)`,
@@ -1281,13 +1285,13 @@
     function ensureFaceModels() {
       if (faceModelsPromise) return faceModelsPromise;
       faceModelsPromise = (async () => {
-        for (let i = 0; i < 20 && !window.faceapi; i++) {
+        for (let i = 0; i < 30 && !window.faceapi; i++) {
           await new Promise((r) => setTimeout(r, 150));
         }
         if (!window.faceapi) return false;
         await Promise.all([
-          window.faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_URL),
-          window.faceapi.nets.faceLandmark68TinyNet.loadFromUri(FACE_MODEL_URL),
+          window.faceapi.nets.ssdMobilenetv1.loadFromUri(FACE_MODEL_URL),
+          window.faceapi.nets.faceLandmark68Net.loadFromUri(FACE_MODEL_URL),
           window.faceapi.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_URL),
         ]);
         return true;
@@ -1296,6 +1300,32 @@
         return false;
       });
       return faceModelsPromise;
+    }
+
+    function isRealHumanFace(det, minScore = 0.72) {
+      if (!det || !det.detection || !det.landmarks || !det.descriptor) return false;
+      if (det.detection.score < minScore) return false;
+      const box = det.detection.box;
+      if (!box || box.width < 48 || box.height < 48) return false;
+      const ratio = box.width / box.height;
+      if (ratio < 0.50 || ratio > 1.65) return false;
+
+      const avgPt = (pts) => {
+        if (!pts || !pts.length) return null;
+        const sum = pts.reduce((a, p) => ({ x: a.x + p.x, y: a.y + p.y }), { x: 0, y: 0 });
+        return { x: sum.x / pts.length, y: sum.y / pts.length };
+      };
+      const le = avgPt(det.landmarks.getLeftEye());
+      const re = avgPt(det.landmarks.getRightEye());
+      const nose = avgPt(det.landmarks.getNose());
+      const mouth = avgPt(det.landmarks.getMouth());
+      if (!le || !re || !nose || !mouth) return false;
+
+      const eyeSpan = Math.abs(re.x - le.x);
+      const eyeY = (le.y + re.y) / 2;
+      if (eyeSpan < box.width * 0.18) return false;
+      if (!(eyeY < nose.y && nose.y < mouth.y)) return false;
+      return true;
     }
     // Pre-warm neural face models silently in the background
     setTimeout(() => { ensureFaceModels(); }, 600);
@@ -1368,38 +1398,38 @@
 
         const modelsReady = await Promise.race([
           ensureFaceModels(),
-          new Promise((r) => setTimeout(() => r(false), 3500)),
+          new Promise((r) => setTimeout(() => r(false), 10000)),
         ]);
 
         const snap = document.createElement("canvas");
         const vw = vid.videoWidth || 320;
         const vh = vid.videoHeight || 240;
-        const targetW = 280;
-        const targetH = Math.max(160, Math.round((vh / vw) * targetW));
+        const targetW = 320;
+        const targetH = Math.max(180, Math.round((vh / vw) * targetW));
         snap.width = targetW;
         snap.height = targetH;
         const sctx = snap.getContext("2d");
 
         let descriptor = null;
         let photoData = "";
-        const attempts = modelsReady ? 3 : 1;
-        for (let i = 0; i < attempts; i++) {
-          if (!kioskActive || myRun !== kioskRunId) break;
-          sctx.drawImage(vid, 0, 0, targetW, targetH);
-          photoData = snap.toDataURL("image/jpeg", 0.72);
-          if (modelsReady && window.faceapi) {
+        if (modelsReady && window.faceapi) {
+          const opts = new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.72 });
+          for (let i = 0; i < 6; i++) {
+            if (!kioskActive || myRun !== kioskRunId) break;
+            sctx.drawImage(vid, 0, 0, targetW, targetH);
             try {
               const det = await window.faceapi
-                .detectSingleFace(snap, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 }))
-                .withFaceLandmarks(true)
+                .detectSingleFace(snap, opts)
+                .withFaceLandmarks()
                 .withFaceDescriptor();
-              if (det && det.descriptor) {
+              if (isRealHumanFace(det, 0.72)) {
                 descriptor = Array.from(det.descriptor);
+                photoData = snap.toDataURL("image/jpeg", 0.72);
                 break;
               }
             } catch (_) {}
+            if (i < 5) await new Promise((r) => setTimeout(r, 300));
           }
-          if (i < attempts - 1) await new Promise((r) => setTimeout(r, 260));
         }
 
         stopCameraStream();
@@ -1423,8 +1453,10 @@
           } else {
             setFaceStrip("verified", "FACE ID", S().faceRecognizedVisitor(identify.profile.label, identify.confidence), photoData);
           }
-        } else if (photoData) {
+        } else if (descriptor && photoData) {
           setFaceStrip("scanning", "FACE ID", S().faceCaptured, photoData);
+        } else {
+          setFaceStrip("alert", S().faceNotFoundTitle, S().faceNotFoundSub, "");
         }
 
         return { photoData, descriptor, identify };

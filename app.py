@@ -734,6 +734,8 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     role=body.get("role") or "resident",
                     resident_id=int(res_id) if res_id not in (None, "") else None,
                     photo_data=body.get("photo_data") or "",
+                    phone=body.get("phone") or "",
+                    notes=body.get("notes") or "",
                 )
                 self._send_json({"face": profile}, HTTPStatus.CREATED)
             except ValueError as exc:
@@ -837,6 +839,20 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
+        face_match = re.fullmatch(r"/api/faces/(\d+)", parsed.path)
+        if face_match:
+            try:
+                body = self._read_json_body()
+                updated = db.update_face_profile(int(face_match.group(1)), body)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if not updated:
+                self._send_json({"error": "Face profile not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"face": updated})
+            return
+
         match = re.fullmatch(r"/api/residents/(\d+)", parsed.path)
         if not match:
             self._send_json({"error": "Endpoint not found"}, HTTPStatus.NOT_FOUND)

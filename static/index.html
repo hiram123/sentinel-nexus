@@ -779,9 +779,9 @@
     <!-- FACE DATABASE VIEW -->
     <section id="view-faces" class="view">
       <div class="card" style="margin-bottom:14px;">
-        <h2 style="font-size:1.05rem; margin-bottom:6px;">Enroll Face ID (Camera)</h2>
+        <h2 style="font-size:1.05rem; margin-bottom:6px;">Enroll Face ID (Camera or Photo Upload)</h2>
         <p style="font-size:0.84rem; color:var(--muted); margin-bottom:14px;">
-          Enroll a resident for automatic gate opening, or a trusted visitor. Every first-time visitor at the kiosk is also saved automatically so Sentinel Nexus spots name/face mismatches.
+          Enroll a resident for automatic gate opening, or a visitor with optional phone number and notes. You can capture live with the camera or upload a clear photo file.
         </p>
         <div class="form-grid">
           <div class="field">
@@ -796,15 +796,27 @@
             <select id="faceResidentSelect"></select>
           </div>
         </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="faceLabelInput">Full Name *</label>
+            <input type="text" id="faceLabelInput" placeholder="e.g. Hiram Carrasquillo" />
+          </div>
+          <div class="field">
+            <label for="facePhoneInput">Phone Number (optional)</label>
+            <input type="tel" id="facePhoneInput" placeholder="e.g. 17875551234" />
+          </div>
+        </div>
         <div class="field">
-          <label for="faceLabelInput">Full Name *</label>
-          <input type="text" id="faceLabelInput" placeholder="e.g. Hiram Carrasquillo" />
+          <label for="faceNotesInput">Notes (optional)</label>
+          <input type="text" id="faceNotesInput" placeholder="e.g. Regular contractor / Family member" />
         </div>
         <video id="enrollVideo" class="face-enroll-preview" autoplay playsinline muted></video>
+        <input type="file" id="enrollPhotoFile" accept="image/*" style="display:none;" />
         <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
           <button type="button" class="btn btn-primary btn-sm" id="startEnrollCamBtn">Start Camera</button>
           <button type="button" class="btn btn-emerald btn-sm" id="captureEnrollBtn" style="display:none;">Capture &amp; Save Face</button>
           <button type="button" class="btn btn-ghost btn-sm" id="stopEnrollCamBtn" style="display:none;">Stop Camera</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="uploadEnrollPhotoBtn">Upload Photo File</button>
         </div>
         <div id="faceEnrollBanner" class="banner"></div>
       </div>
@@ -902,6 +914,57 @@
         <div style="display:flex; gap:10px; justify-content:flex-end;">
           <button type="button" class="btn btn-ghost" id="cancelModalBtn">Cancel</button>
           <button type="submit" class="btn btn-primary" id="saveResidentBtn">Save Resident</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- EDIT FACE PROFILE / REPLACE PHOTO MODAL -->
+  <div class="modal-backdrop" id="editFaceModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 style="font-size:1.1rem;">Edit Face Profile &amp; Photo</h2>
+        <button class="btn btn-ghost btn-sm" id="closeEditFaceBtn">Close</button>
+      </div>
+      <form id="editFaceForm">
+        <input type="hidden" id="editFaceId" />
+        <div style="display:flex; gap:14px; align-items:center; margin-bottom:14px;">
+          <img id="editFacePreview" class="snap-thumb" style="width:82px; height:82px;" alt="Profile photo" />
+          <div style="flex:1; min-width:0;">
+            <input type="file" id="editFacePhotoFile" accept="image/*" style="display:none;" />
+            <button type="button" class="btn btn-primary btn-sm" id="chooseNewFacePhotoBtn">Upload New Photo</button>
+            <div id="editFacePhotoHint" class="meta-line" style="font-size:0.78rem; margin-top:6px;">
+              Upload a clearer photo to update both the picture and the 128-point facial signature.
+            </div>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="editFaceLabel">Full Name *</label>
+            <input type="text" id="editFaceLabel" required />
+          </div>
+          <div class="field">
+            <label for="editFaceRole">Role</label>
+            <select id="editFaceRole">
+              <option value="resident">Resident (Auto-Open Gate)</option>
+              <option value="visitor">Visitor</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="editFacePhone">Phone Number (optional)</label>
+            <input type="tel" id="editFacePhone" placeholder="e.g. 17875551234" />
+          </div>
+          <div class="field">
+            <label for="editFaceNotes">Notes (optional)</label>
+            <input type="text" id="editFaceNotes" placeholder="Optional notes" />
+          </div>
+        </div>
+        <div id="editFaceBanner" class="banner" style="margin-top:0; margin-bottom:12px;"></div>
+        <div style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn btn-ghost" id="cancelEditFaceBtn">Cancel</button>
+          <button type="submit" class="btn btn-emerald" id="saveEditFaceBtn">Save Changes</button>
         </div>
       </form>
     </div>
@@ -1220,13 +1283,13 @@
     function ensureAdminFaceModels() {
       if (adminFaceModelsPromise) return adminFaceModelsPromise;
       adminFaceModelsPromise = (async () => {
-        for (let i = 0; i < 20 && !window.faceapi; i++) {
+        for (let i = 0; i < 30 && !window.faceapi; i++) {
           await new Promise((r) => setTimeout(r, 150));
         }
         if (!window.faceapi) throw new Error("Face AI library failed to load.");
         await Promise.all([
-          window.faceapi.nets.tinyFaceDetector.loadFromUri(ADMIN_FACE_MODEL_URL),
-          window.faceapi.nets.faceLandmark68TinyNet.loadFromUri(ADMIN_FACE_MODEL_URL),
+          window.faceapi.nets.ssdMobilenetv1.loadFromUri(ADMIN_FACE_MODEL_URL),
+          window.faceapi.nets.faceLandmark68Net.loadFromUri(ADMIN_FACE_MODEL_URL),
           window.faceapi.nets.faceRecognitionNet.loadFromUri(ADMIN_FACE_MODEL_URL),
         ]);
         return true;
@@ -1237,13 +1300,39 @@
       return adminFaceModelsPromise;
     }
 
+    function isRealHumanFaceAdmin(det, minScore = 0.75) {
+      if (!det || !det.detection || !det.landmarks || !det.descriptor) return false;
+      if (det.detection.score < minScore) return false;
+      const box = det.detection.box;
+      if (!box || box.width < 52 || box.height < 52) return false;
+      const ratio = box.width / box.height;
+      if (ratio < 0.50 || ratio > 1.65) return false;
+      const avgPt = (pts) => {
+        if (!pts || !pts.length) return null;
+        const sum = pts.reduce((a, p) => ({ x: a.x + p.x, y: a.y + p.y }), { x: 0, y: 0 });
+        return { x: sum.x / pts.length, y: sum.y / pts.length };
+      };
+      const le = avgPt(det.landmarks.getLeftEye());
+      const re = avgPt(det.landmarks.getRightEye());
+      const nose = avgPt(det.landmarks.getNose());
+      const mouth = avgPt(det.landmarks.getMouth());
+      if (!le || !re || !nose || !mouth) return false;
+      if (Math.abs(re.x - le.x) < box.width * 0.18) return false;
+      if (!( (le.y + re.y) / 2 < nose.y && nose.y < mouth.y )) return false;
+      return true;
+    }
+
+    let facesCache = [];
+    let editFacePendingPhoto = null;
+    let editFacePendingDescriptor = null;
+
     function populateFaceResidentSelect() {
       const sel = document.getElementById("faceResidentSelect");
       if (!sel) return;
       sel.innerHTML = `<option value="">-- Optional: link to resident --</option>` + residentsCache.map((r) => {
         const name = `${r.first_name} ${r.last_name}`.trim();
         const apt = r.apartment ? ` (Apt ${r.apartment})` : "";
-        return `<option value="${r.id}" data-name="${esc(name)}">${esc(name + apt)}</option>`;
+        return `<option value="${r.id}" data-name="${esc(name)}" data-phone="${esc(r.phone || "")}">${esc(name + apt)}</option>`;
       }).join("");
     }
 
@@ -1251,6 +1340,100 @@
       const opt = e.target.selectedOptions[0];
       if (opt && opt.dataset.name) {
         document.getElementById("faceLabelInput").value = opt.dataset.name;
+      }
+      if (opt && opt.dataset.phone) {
+        document.getElementById("facePhoneInput").value = opt.dataset.phone;
+      }
+    });
+
+    async function extractFaceFromImageFile(file) {
+      await ensureAdminFaceModels();
+      const imgUrl = URL.createObjectURL(file);
+      try {
+        const imgEl = await new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = () => reject(new Error("Could not read image file."));
+          im.src = imgUrl;
+        });
+        const maxDim = 480;
+        const scale = Math.min(1, maxDim / Math.max(imgEl.naturalWidth || 1, imgEl.naturalHeight || 1));
+        const scanCanvas = document.createElement("canvas");
+        scanCanvas.width = Math.max(160, Math.round((imgEl.naturalWidth || 320) * scale));
+        scanCanvas.height = Math.max(160, Math.round((imgEl.naturalHeight || 240) * scale));
+        scanCanvas.getContext("2d").drawImage(imgEl, 0, 0, scanCanvas.width, scanCanvas.height);
+
+        const det = await window.faceapi
+          .detectSingleFace(scanCanvas, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.72 }))
+          .withFaceLandmarks()
+          .withFaceDescriptor();
+        if (!isRealHumanFaceAdmin(det, 0.72)) {
+          throw new Error("No real human face detected in that photo. Please choose a clear front-facing photo.");
+        }
+
+        const thumbCanvas = document.createElement("canvas");
+        const tw = 280;
+        const th = Math.max(160, Math.round((scanCanvas.height / scanCanvas.width) * tw));
+        thumbCanvas.width = tw;
+        thumbCanvas.height = th;
+        thumbCanvas.getContext("2d").drawImage(scanCanvas, 0, 0, tw, th);
+        return {
+          photoData: thumbCanvas.toDataURL("image/jpeg", 0.76),
+          descriptor: Array.from(det.descriptor),
+          score: Math.round(det.detection.score * 100),
+        };
+      } finally {
+        URL.revokeObjectURL(imgUrl);
+      }
+    }
+
+    document.getElementById("uploadEnrollPhotoBtn").addEventListener("click", () => {
+      document.getElementById("enrollPhotoFile").value = "";
+      document.getElementById("enrollPhotoFile").click();
+    });
+
+    document.getElementById("enrollPhotoFile").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const banner = document.getElementById("faceEnrollBanner");
+      const label = document.getElementById("faceLabelInput").value.trim();
+      const role = document.getElementById("faceRoleSelect").value;
+      const resId = role === "resident" ? (document.getElementById("faceResidentSelect").value || null) : null;
+      const phone = document.getElementById("facePhoneInput").value.trim();
+      const notes = document.getElementById("faceNotesInput").value.trim();
+      if (!label) {
+        banner.className = "banner err show";
+        banner.textContent = "Please enter the person's Full Name before uploading a photo.";
+        return;
+      }
+      banner.className = "banner ok show";
+      banner.textContent = "Analyzing uploaded photo for human face signature...";
+      try {
+        const extracted = await extractFaceFromImageFile(file);
+        const res = await fetch("/api/faces", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            label,
+            role,
+            resident_id: resId,
+            phone,
+            notes,
+            descriptor: extracted.descriptor,
+            photo_data: extracted.photoData,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not save face profile.");
+        document.getElementById("faceLabelInput").value = "";
+        document.getElementById("facePhoneInput").value = "";
+        document.getElementById("faceNotesInput").value = "";
+        banner.className = "banner ok show";
+        banner.textContent = `Saved Face ID for "${label}" (${extracted.score}% face clarity) permanently in your database!`;
+        await loadFaces();
+      } catch (err) {
+        banner.className = "banner err show";
+        banner.textContent = err.message || "Could not process uploaded photo.";
       }
     });
 
@@ -1323,11 +1506,11 @@
         snap.getContext("2d").drawImage(vid, 0, 0, snap.width, snap.height);
 
         const det = await window.faceapi
-          .detectSingleFace(snap, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 }))
-          .withFaceLandmarks(true)
+          .detectSingleFace(snap, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.75 }))
+          .withFaceLandmarks()
           .withFaceDescriptor();
-        if (!det || !det.descriptor) {
-          throw new Error("No face detected—move closer with good lighting and try again.");
+        if (!isRealHumanFaceAdmin(det, 0.75)) {
+          throw new Error("No real human face detected. Point the camera straight at a person's face with good lighting.");
         }
         const photoData = snap.toDataURL("image/jpeg", 0.74);
         const res = await fetch("/api/faces", {
@@ -1337,6 +1520,8 @@
             label,
             role,
             resident_id: resId,
+            phone: document.getElementById("facePhoneInput").value.trim(),
+            notes: document.getElementById("faceNotesInput").value.trim(),
             descriptor: Array.from(det.descriptor),
             photo_data: photoData,
           }),
@@ -1346,6 +1531,8 @@
 
         stopEnrollCamera();
         document.getElementById("faceLabelInput").value = "";
+        document.getElementById("facePhoneInput").value = "";
+        document.getElementById("faceNotesInput").value = "";
         banner.className = "banner ok show";
         banner.textContent = `Saved Face ID for "${label}" permanently in your database!`;
         await loadFaces();
@@ -1364,6 +1551,7 @@
       const data = await res.json();
       const list = document.getElementById("facesList");
       const faces = data.faces || [];
+      facesCache = faces;
       if (!faces.length) {
         list.innerHTML = `<div class="empty" style="grid-column:1/-1;">No enrolled faces yet. Use Enroll Face ID above or complete a visitor check-in at the kiosk!</div>`;
         return;
@@ -1375,15 +1563,110 @@
             <div style="min-width:0; flex:1;">
               <div class="card-title" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(f.label)}</div>
               <span class="badge ${f.role === "resident" ? "approved" : "awaiting_approval"}" style="margin-top:4px; display:inline-block;">${esc(f.role.toUpperCase())}</span>
-              <div class="meta-line" style="font-size:0.75rem; margin-top:4px;">${new Date(f.created_at).toLocaleDateString()}</div>
+              ${f.phone ? `<div class="meta-line" style="font-size:0.78rem; margin-top:4px;">+${esc(f.phone)}</div>` : ""}
+              ${f.notes ? `<div class="meta-line" style="font-size:0.76rem; margin-top:2px;">${esc(f.notes)}</div>` : ""}
+              <div class="meta-line" style="font-size:0.74rem; margin-top:4px;">${new Date(f.created_at).toLocaleDateString()}</div>
             </div>
           </div>
           <div class="card-actions" style="margin-top:auto;">
-            <button class="btn btn-danger btn-sm" onclick="deleteFace(${f.id}, '${esc(f.label)}')">Delete Face</button>
+            <button class="btn btn-primary btn-sm" onclick="openEditFaceModal(${f.id})">Edit / Photo</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteFace(${f.id}, '${esc(f.label)}')">Delete</button>
           </div>
         </div>
       `).join("");
     }
+
+    const editFaceModal = document.getElementById("editFaceModal");
+    window.openEditFaceModal = function(id) {
+      const f = facesCache.find((x) => x.id === id);
+      if (!f) return;
+      editFacePendingPhoto = null;
+      editFacePendingDescriptor = null;
+      document.getElementById("editFaceId").value = String(f.id);
+      document.getElementById("editFaceLabel").value = f.label || "";
+      document.getElementById("editFaceRole").value = f.role || "visitor";
+      document.getElementById("editFacePhone").value = f.phone || "";
+      document.getElementById("editFaceNotes").value = f.notes || "";
+      document.getElementById("editFacePreview").src = f.photo_data || "/icon.png";
+      document.getElementById("editFacePhotoHint").textContent =
+        "Upload a clearer photo to update both the picture and the 128-point facial signature.";
+      document.getElementById("editFaceBanner").className = "banner";
+      editFaceModal.classList.add("open");
+    };
+
+    function closeEditFaceModal() {
+      editFaceModal.classList.remove("open");
+      editFacePendingPhoto = null;
+      editFacePendingDescriptor = null;
+    }
+
+    document.getElementById("closeEditFaceBtn").addEventListener("click", closeEditFaceModal);
+    document.getElementById("cancelEditFaceBtn").addEventListener("click", closeEditFaceModal);
+    editFaceModal.addEventListener("click", (e) => { if (e.target === editFaceModal) closeEditFaceModal(); });
+
+    document.getElementById("chooseNewFacePhotoBtn").addEventListener("click", () => {
+      document.getElementById("editFacePhotoFile").value = "";
+      document.getElementById("editFacePhotoFile").click();
+    });
+
+    document.getElementById("editFacePhotoFile").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const banner = document.getElementById("editFaceBanner");
+      banner.className = "banner ok show";
+      banner.textContent = "Verifying human face in the new photo...";
+      try {
+        const extracted = await extractFaceFromImageFile(file);
+        editFacePendingPhoto = extracted.photoData;
+        editFacePendingDescriptor = extracted.descriptor;
+        document.getElementById("editFacePreview").src = extracted.photoData;
+        document.getElementById("editFacePhotoHint").textContent =
+          `New human face verified (${extracted.score}% clarity). Click Save Changes to apply.`;
+        banner.className = "banner ok show";
+        banner.textContent = `New photo verified (${extracted.score}% human face match). Click Save Changes!`;
+      } catch (err) {
+        editFacePendingPhoto = null;
+        editFacePendingDescriptor = null;
+        banner.className = "banner err show";
+        banner.textContent = err.message || "Could not verify face in that photo.";
+      }
+    });
+
+    document.getElementById("editFaceForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("editFaceId").value;
+      const banner = document.getElementById("editFaceBanner");
+      const btn = document.getElementById("saveEditFaceBtn");
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+      try {
+        const payload = {
+          label: document.getElementById("editFaceLabel").value.trim(),
+          role: document.getElementById("editFaceRole").value,
+          phone: document.getElementById("editFacePhone").value.trim(),
+          notes: document.getElementById("editFaceNotes").value.trim(),
+        };
+        if (editFacePendingPhoto && editFacePendingDescriptor) {
+          payload.photo_data = editFacePendingPhoto;
+          payload.descriptor = editFacePendingDescriptor;
+        }
+        const res = await fetch(`/api/faces/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not update face profile.");
+        closeEditFaceModal();
+        await loadFaces();
+      } catch (err) {
+        banner.className = "banner err show";
+        banner.textContent = err.message || "Update failed.";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Save Changes";
+      }
+    });
 
     window.deleteFace = async function(id, label) {
       if (!confirm(`Remove Face ID for "${label}"?`)) return;
