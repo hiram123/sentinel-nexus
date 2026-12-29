@@ -905,10 +905,12 @@
         nameFailed: "Could not confirm your name. Tap Start to try again.",
         askResident: (v) => `Thanks, ${v}. Who are you visiting, or apartment number?`,
         retryResident: "Resident not found. Please say the name or apartment number again.",
-        residentFailed: "Could not match a resident. Please wait for security.",
+        retryResidentConfirm: "Okay. Please say the resident's name or apartment number again.",
+        confirmResident: (r, apt) => `Visiting ${r}${apt ? ", apartment " + apt : ""}. Is that correct? Say yes or no.`,
+        residentFailed: "Could not confirm the resident. Please wait for security.",
         askPlate: (r, apt) => `Visiting ${r}${apt ? ", apartment " + apt : ""}. License plate number, or say walking.`,
         plateFailed: "Could not confirm your plate. Tap Start to try again.",
-        sending: (r, apt) => `Visiting ${r}${apt ? ", apartment " + apt : ""}. Alerting ${r} on WhatsApp now. Please wait.`,
+        sending: (r) => `Confirmed. Alerting ${r} now. Please wait.`,
         cameraAuto: "Auto-Scan (Camera)",
         awaitingMsg: (r) => `Awaiting WhatsApp approval from ${r}...`,
         sendError: "Problem alerting the resident. Please wait for security.",
@@ -958,10 +960,12 @@
         nameFailed: "No pude confirmar su nombre. Toque iniciar para intentar de nuevo.",
         askResident: (v) => `Gracias, ${v}. ¿A quién visita, o número de apartamento?`,
         retryResident: "No encontré ese residente. Diga el nombre o apartamento otra vez.",
-        residentFailed: "No encontré al residente. Por favor espere a seguridad.",
+        retryResidentConfirm: "De acuerdo. Diga de nuevo el nombre del residente o número de apartamento.",
+        confirmResident: (r, apt) => `Visita a ${r}${apt ? ", apartamento " + apt : ""}. ¿Es correcto? Diga sí o no.`,
+        residentFailed: "No pude confirmar al residente. Por favor espere a seguridad.",
         askPlate: (r, apt) => `Visita a ${r}${apt ? ", apartamento " + apt : ""}. Diga su número de tablilla.`,
         plateFailed: "No pude confirmar su tablilla. Toque iniciar para intentar de nuevo.",
-        sending: (r, apt) => `Visita a ${r}${apt ? ", apartamento " + apt : ""}. Enviando alerta por WhatsApp ahora. Espere un momento.`,
+        sending: (r) => `Perfecto. Enviando alerta a ${r} ahora. Espere un momento.`,
         cameraAuto: "Cámara Automática",
         awaitingMsg: (r) => `Esperando aprobación de ${r}...`,
         sendError: "Hubo un problema alertando al residente. Espere a seguridad.",
@@ -2040,11 +2044,13 @@
         }
 
         let matched = null;
+        let lastResidentRejected = false;
         for (let attempt = 0; attempt < 3 && kioskActive && myRun === kioskRunId && !matched; attempt++) {
-          const who = await askAndListen(
-            attempt === 0 ? S().askResident(visitor) : S().retryResident,
-            1
-          );
+          const askResPrompt = attempt === 0
+            ? S().askResident(visitor)
+            : (lastResidentRejected ? S().retryResidentConfirm : S().retryResident);
+          lastResidentRejected = false;
+          const who = await askAndListen(askResPrompt, 1);
           if (!kioskActive || myRun !== kioskRunId || !who) {
             if (myRun === kioskRunId) {
               kioskActive = false;
@@ -2060,7 +2066,20 @@
             body: JSON.stringify({ query: who }),
           });
           const data = await res.json();
-          matched = data.matched || null;
+          const candidate = data.matched || null;
+          if (!kioskActive || myRun !== kioskRunId) return;
+          if (!candidate) continue;
+
+          const candName = `${candidate.first_name} ${candidate.last_name}`.trim();
+          setField("kResident", "rowResident", candidate.apartment ? `${candName} (Apt ${candidate.apartment})` : candName);
+          const confirmAns = await askAndListen(S().confirmResident(candName, candidate.apartment), 1, { fastYesNo: true });
+          if (!kioskActive || myRun !== kioskRunId) return;
+          if (isAffirmative(confirmAns) && !isNegative(confirmAns)) {
+            matched = candidate;
+          } else {
+            setField("kResident", "rowResident", "—");
+            lastResidentRejected = true;
+          }
         }
         if (!kioskActive || myRun !== kioskRunId) return;
         if (!matched) {
@@ -2076,7 +2095,7 @@
         const resName = `${matched.first_name} ${matched.last_name}`.trim();
         setField("kResident", "rowResident", matched.apartment ? `${resName} (Apt ${matched.apartment})` : resName);
 
-        await speakText(S().sending(resName, matched.apartment));
+        await speakText(S().sending(resName));
         if (!kioskActive || myRun !== kioskRunId) return;
 
         const alertRes = await fetch("/api/kiosk/checkin", {
