@@ -301,6 +301,18 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 return
             self._send_file(STATIC_DIR / "icon.svg", "image/svg+xml")
             return
+        if path in {"/icon-192.png", "/favicon.ico"}:
+            if (STATIC_DIR / "icon-192.png").is_file():
+                self._send_file(STATIC_DIR / "icon-192.png", "image/png")
+                return
+            self._send_file(STATIC_DIR / "icon.png", "image/png")
+            return
+        if path == "/visitor-qr.png":
+            self._send_file(STATIC_DIR / "visitor-qr.png", "image/png")
+            return
+        if path == "/visitor-qr-sign.svg":
+            self._send_file(STATIC_DIR / "visitor-qr-sign.svg", "image/svg+xml")
+            return
         if path == "/logo":
             for filename, mime in (
                 ("logo.png", "image/png"),

@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Sentinel Nexus" />
-  <link rel="manifest" href="/manifest.json" />
-  <link rel="icon" href="/icon.svg?v=2" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="/icon.png?v=2" />
+  <link rel="manifest" href="/manifest.json?v=3" />
+  <link rel="icon" href="/icon-192.png?v=3" type="image/png" />
+  <link rel="apple-touch-icon" href="/icon.png?v=3" />
   <title>Sentinel Nexus — Admin Dashboard</title>
   <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
   <style>
@@ -578,6 +578,23 @@
       border: 1.5px solid rgba(56, 189, 248, 0.55);
       background: #020617;
       flex-shrink: 0;
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    }
+    .snap-thumb:hover {
+      transform: scale(1.06);
+      border-color: #38e8ff;
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.5);
+    }
+
+    .lightbox-img {
+      width: 100%;
+      max-height: 70vh;
+      object-fit: contain;
+      border-radius: 14px;
+      border: 1.5px solid rgba(56, 189, 248, 0.5);
+      background: #020617;
+      display: block;
     }
 
     .face-pill-ok {
@@ -970,6 +987,18 @@
     </div>
   </div>
 
+  <!-- FULL-SIZE PHOTO VIEWER LIGHTBOX -->
+  <div class="modal-backdrop" id="photoLightbox" style="z-index:70;">
+    <div class="modal" style="max-width:520px; text-align:center;">
+      <div class="modal-header">
+        <h2 id="lightboxTitle" style="font-size:1.05rem;">Captured Photo</h2>
+        <button class="btn btn-ghost btn-sm" id="closeLightboxBtn">Close</button>
+      </div>
+      <img id="lightboxImg" class="lightbox-img" alt="Full size photo" />
+      <div id="lightboxCaption" class="meta-line" style="margin-top:10px; font-size:0.84rem;"></div>
+    </div>
+  </div>
+
   <script>
     let residentsCache = [];
 
@@ -1248,7 +1277,7 @@
         <div class="card">
           <div class="card-head">
             <div style="display:flex; gap:12px; align-items:center; min-width:0;">
-              ${l.photo_data ? `<img class="snap-thumb" src="${l.photo_data}" alt="Snapshot of ${esc(l.visitor_name)}" />` : ""}
+              ${l.photo_data ? `<img class="snap-thumb" src="${l.photo_data}" alt="Snapshot of ${esc(l.visitor_name)}" title="Click to view full size" onclick="openPhotoLightbox(this.src, '${esc(l.visitor_name)}', '${esc((l.face_detail || ("For " + l.resident_name)) + " • " + new Date(l.created_at).toLocaleString())}')" />` : ""}
               <div style="min-width:0;">
                 <div class="card-title">Visitor: ${esc(l.visitor_name)}</div>
                 <div class="meta-line">
@@ -1559,7 +1588,7 @@
       list.innerHTML = faces.map((f) => `
         <div class="card" style="display:flex; flex-direction:column; gap:10px;">
           <div style="display:flex; gap:12px; align-items:center;">
-            ${f.photo_data ? `<img class="snap-thumb" src="${f.photo_data}" alt="${esc(f.label)}" />` : `<div class="snap-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:0.75rem;">No Photo</div>`}
+            ${f.photo_data ? `<img class="snap-thumb" src="${f.photo_data}" alt="${esc(f.label)}" title="Click to view full size" onclick="openPhotoLightbox(this.src, '${esc(f.label)}', '${esc(f.role.toUpperCase() + (f.phone ? " • +" + f.phone : "") + (f.notes ? " • " + f.notes : ""))}')" />` : `<div class="snap-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:0.75rem;cursor:default;">No Photo</div>`}
             <div style="min-width:0; flex:1;">
               <div class="card-title" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(f.label)}</div>
               <span class="badge ${f.role === "resident" ? "approved" : "awaiting_approval"}" style="margin-top:4px; display:inline-block;">${esc(f.role.toUpperCase())}</span>
@@ -1587,7 +1616,7 @@
       document.getElementById("editFaceRole").value = f.role || "visitor";
       document.getElementById("editFacePhone").value = f.phone || "";
       document.getElementById("editFaceNotes").value = f.notes || "";
-      document.getElementById("editFacePreview").src = f.photo_data || "/icon.png";
+      document.getElementById("editFacePreview").src = f.photo_data || "/icon.png?v=3";
       document.getElementById("editFacePhotoHint").textContent =
         "Upload a clearer photo to update both the picture and the 128-point facial signature.";
       document.getElementById("editFaceBanner").className = "banner";
@@ -1668,6 +1697,23 @@
       }
     });
 
+    const photoLightbox = document.getElementById("photoLightbox");
+    window.openPhotoLightbox = function(src, title, caption) {
+      if (!src) return;
+      document.getElementById("lightboxImg").src = src;
+      document.getElementById("lightboxTitle").textContent = title || "Captured Photo";
+      document.getElementById("lightboxCaption").textContent = caption || "";
+      photoLightbox.classList.add("open");
+    };
+    function closePhotoLightbox() {
+      photoLightbox.classList.remove("open");
+    }
+    document.getElementById("closeLightboxBtn").addEventListener("click", closePhotoLightbox);
+    photoLightbox.addEventListener("click", (e) => { if (e.target === photoLightbox) closePhotoLightbox(); });
+    document.getElementById("editFacePreview").addEventListener("click", function() {
+      openPhotoLightbox(this.src, document.getElementById("editFaceLabel").value || "Profile Photo", "");
+    });
+
     window.deleteFace = async function(id, label) {
       if (!confirm(`Remove Face ID for "${label}"?`)) return;
       await fetch(`/api/faces/${id}`, { method: "DELETE" });
@@ -1711,7 +1757,14 @@
       return audioCtx;
     }
 
+    let lastListenChimeAt = 0;
+
     function playChime(kind = "listen") {
+      if (kind === "listen") {
+        const ts = Date.now();
+        if (ts - lastListenChimeAt < 700) return;
+        lastListenChimeAt = ts;
+      }
       const ctx = ensureAudioCtx();
       if (!ctx) return;
       const now = ctx.currentTime;
@@ -1721,7 +1774,7 @@
         osc.type = type;
         osc.frequency.setValueAtTime(freq, now + startOffset);
         gain.gain.setValueAtTime(0.0001, now + startOffset);
-        gain.gain.exponentialRampToValueAtTime(peak, now + startOffset + 0.018);
+        gain.gain.exponentialRampToValueAtTime(peak, now + startOffset + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
         osc.connect(gain);
         gain.connect(ctx.destination);
@@ -1730,9 +1783,8 @@
       };
 
       if (kind === "listen") {
-        // Crisp futuristic ascending two-tone "ding!" cue when mic starts listening
-        playTone(660, 0.0, 0.11, 0.15, "triangle");
-        playTone(988, 0.08, 0.17, 0.18, "sine");
+        // Single crisp futuristic ping (never double-beeps)
+        playTone(880, 0.0, 0.095, 0.15, "sine");
       } else if (kind === "approved") {
         playTone(523.25, 0.0, 0.13, 0.16, "sine");
         playTone(659.25, 0.1, 0.13, 0.16, "sine");
