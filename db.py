@@ -598,6 +598,60 @@ def update_visitor_log_notes(
         return db.fetchone("SELECT * FROM visitor_logs WHERE id = ?", (log_id,))
 
 
+def update_visitor_log(
+    log_id: int, data: dict[str, Any], db_path: Path | None = None
+) -> dict[str, Any] | None:
+    existing = get_visitor_log(log_id, db_path)
+    if not existing:
+        return None
+    visitor_name = (data.get("visitor_name", existing["visitor_name"]) or "").strip()
+    if not visitor_name:
+        raise ValueError("Visitor name is required.")
+    resident_name = (data.get("resident_name", existing["resident_name"]) or "").strip() or existing["resident_name"]
+    apartment = (data.get("apartment", existing.get("apartment", "")) or "").strip()
+    notes = (data.get("notes", existing.get("notes", "")) or "").strip()[:2000]
+    gate_status = (data.get("gate_status", existing["gate_status"]) or "").strip()
+    if gate_status not in {"awaiting_approval", "approved", "denied"}:
+        gate_status = existing["gate_status"]
+    with get_connection(db_path) as db:
+        cur = db.execute(
+            """
+            UPDATE visitor_logs
+               SET visitor_name = ?,
+                   resident_name = ?,
+                   apartment = ?,
+                   notes = ?,
+                   gate_status = ?
+             WHERE id = ?
+            """,
+            (visitor_name, resident_name, apartment, notes, gate_status, log_id),
+        )
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return db.fetchone("SELECT * FROM visitor_logs WHERE id = ?", (log_id,))
+
+
+def delete_visitor_log(log_id: int, db_path: Path | None = None) -> bool:
+    with get_connection(db_path) as db:
+        cur = db.execute("DELETE FROM visitor_logs WHERE id = ?", (int(log_id),))
+        deleted = cur.rowcount > 0
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return deleted
+
+
+def clear_visitor_logs(db_path: Path | None = None) -> int:
+    with get_connection(db_path) as db:
+        cur = db.execute("DELETE FROM visitor_logs")
+        count = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return count
+
+
 def update_gate_status(
     log_id: int, gate_status: str, db_path: Path | None = None
 ) -> dict[str, Any] | None:
@@ -748,6 +802,7 @@ VALID_VISITOR_STATUSES = (
     "suspicious",
     "theft",
     "detained",
+    "wanted",
 )
 
 

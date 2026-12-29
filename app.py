@@ -355,7 +355,10 @@ class SentinelHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        if content_type.startswith("text/html"):
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        else:
+            self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(data)
 
@@ -866,6 +869,10 @@ class SentinelHandler(BaseHTTPRequestHandler):
                             face_status = "verified_resident"
                             face_detail = f"Verified face: {prof['label']} ({match_res['confidence']}%)"
                             face_note = f"Face ID: Verified {prof['label']} ({match_res['confidence']}%)"
+                        elif v_status == "wanted":
+                            face_status = "wanted"
+                            face_detail = f"ALERTA BUSCADO / WANTED: {prof['label']} ({match_res['confidence']}%)"
+                            face_note = f"ALERTA BUSCADO: {prof['label']} ({match_res['confidence']}%)"
                         elif v_status == "theft":
                             face_status = "theft"
                             face_detail = f"ALERTA ROBO / THEFT: {prof['label']} ({match_res['confidence']}%)"
@@ -1101,13 +1108,19 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
-        att_del_match = re.fullmatch(r"/api/attachments/(\d+)", parsed.path)
-        if att_del_match:
-            deleted = db.delete_face_attachment(int(att_del_match.group(1)))
-            if not deleted:
-                self._send_json({"error": "Attachment not found."}, HTTPStatus.NOT_FOUND)
+
+        log_put_match = re.fullmatch(r"/api/logs/(\d+)", parsed.path)
+        if log_put_match:
+            try:
+                body = self._read_json_body()
+                updated = db.update_visitor_log(int(log_put_match.group(1)), body)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
-            self._send_json({"deleted": True})
+            if not updated:
+                self._send_json({"error": "Log entry not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"log": updated})
             return
 
         face_match = re.fullmatch(r"/api/faces/(\d+)", parsed.path)
@@ -1171,7 +1184,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 v_status = str(body.get("visitor_status") or "").strip().lower()
                 if v_status not in db.VALID_VISITOR_STATUSES:
                     raise ValueError(
-                        "Invalid visitor_status (must be normal, recurring, watchlist, suspicious, theft, or detained)."
+                        "Invalid visitor_status (must be normal, recurring, watchlist, suspicious, theft, detained, or wanted)."
                     )
                 updated = db.set_face_visitor_status(int(face_status_match.group(1)), v_status)
             except ValueError as exc:
@@ -1241,6 +1254,20 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
+        if parsed.path == "/api/logs":
+            count = db.clear_visitor_logs()
+            self._send_json({"deleted": True, "count": count})
+            return
+
+        log_del_match = re.fullmatch(r"/api/logs/(\d+)", parsed.path)
+        if log_del_match:
+            deleted = db.delete_visitor_log(int(log_del_match.group(1)))
+            if not deleted:
+                self._send_json({"error": "Log entry not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"deleted": True})
+            return
+
         att_del_match = re.fullmatch(r"/api/attachments/(\d+)", parsed.path)
         if att_del_match:
             deleted = db.delete_face_attachment(int(att_del_match.group(1)))

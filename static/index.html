@@ -267,14 +267,16 @@
     }
     .badge-suspicious,
     .badge-theft,
-    .badge-detained {
+    .badge-detained,
+    .badge-wanted {
       background: rgba(239, 68, 68, 0.24);
       color: #fca5a5;
       border: 1px solid rgba(239, 68, 68, 0.7);
     }
     .card.card-suspicious,
     .card.card-theft,
-    .card.card-detained {
+    .card.card-detained,
+    .card.card-wanted {
       border-color: rgba(239, 68, 68, 0.75);
       box-shadow: 0 0 18px rgba(239, 68, 68, 0.2);
     }
@@ -307,7 +309,8 @@
     }
     .vstatus-select.st-suspicious,
     .vstatus-select.st-theft,
-    .vstatus-select.st-detained {
+    .vstatus-select.st-detained,
+    .vstatus-select.st-wanted {
       background: rgba(239, 68, 68, 0.2);
       color: #fca5a5;
       border-color: rgba(239, 68, 68, 0.75);
@@ -490,14 +493,18 @@
 
     .mobile-nav button {
       flex: 1;
+      min-width: 0;
       background: none;
       border: none;
       color: var(--muted);
-      font-size: 0.82rem;
+      font-size: 0.72rem;
       font-weight: 600;
-      padding: 8px 4px;
+      padding: 7px 2px;
       border-radius: 10px;
       cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .mobile-nav button.active {
       color: var(--accent);
@@ -909,7 +916,7 @@
     <nav class="desktop-tabs">
       <button class="tab-btn active" data-tab="kiosk">AI Voice Kiosk</button>
       <button class="tab-btn" data-tab="residents">Residents Directory</button>
-      <button class="tab-btn" data-tab="faces">Face Database</button>
+      <button class="tab-btn" data-tab="faces">Visitors &amp; Face ID</button>
       <button class="tab-btn" data-tab="alerts">Security Alerts<span id="alertCountBadge" class="tab-alert-count">0</span></button>
       <button class="tab-btn" data-tab="alert">Manual Alert</button>
       <button class="tab-btn" data-tab="logs">Gate Activity Log</button>
@@ -1064,19 +1071,23 @@
       <div id="facesList" class="faces-grid"></div>
     </section>
 
-    <!-- SECURITY ALERTS VIEW (ROBO / SOSPECHOSO / DETENIDO / EN VELA) -->
+    <!-- SECURITY ALERTS VIEW (ROBO / SOSPECHOSO / DETENIDO / BUSCADO / EN VELA) -->
     <section id="view-alerts" class="view">
       <div class="toolbar" style="justify-content:space-between; align-items:center;">
-        <h2 style="font-size:1.08rem; color:#fca5a5;">Security Alerts — Robo, Sospechoso, Detenido &amp; En Vela</h2>
+        <h2 style="font-size:1.08rem; color:#fca5a5;">Security Alerts — Robo, Buscado, Sospechoso, Detenido &amp; En Vela</h2>
         <button class="btn btn-ghost btn-sm" id="refreshAlertsBtn">Refresh</button>
       </div>
       <div class="card" style="margin-bottom:16px; border-color:rgba(239, 68, 68, 0.45);">
         <h3 style="font-size:0.96rem; margin-bottom:10px; color:#fecaca;">Detecciones en el Portón (Con Fecha y Hora de la Foto)</h3>
         <div id="securityIncidentsList" class="log-list"></div>
       </div>
-      <div class="card" style="border-color:rgba(245, 158, 11, 0.45);">
-        <h3 style="font-size:0.96rem; margin-bottom:10px; color:#fde68a;">Visitantes Marcados en Base de Datos</h3>
+      <div class="card" style="margin-bottom:16px; border-color:rgba(245, 158, 11, 0.45);">
+        <h3 style="font-size:0.96rem; margin-bottom:10px; color:#fde68a;">Visitantes Marcados en Alerta</h3>
         <div id="flaggedVisitorsList" class="faces-grid" style="margin-top:0;"></div>
+      </div>
+      <div class="card">
+        <h3 style="font-size:0.96rem; margin-bottom:10px; color:#bae6fd;">Clasificar Visitantes Guardados (Recurrente / En Vela / Sospechoso / Robo / Detenido / Buscado)</h3>
+        <div id="unflaggedVisitorsList" class="faces-grid" style="margin-top:0;"></div>
       </div>
     </section>
 
@@ -1084,7 +1095,10 @@
     <section id="view-logs" class="view">
       <div class="toolbar" style="justify-content:space-between; align-items:center;">
         <h2 style="font-size:1.05rem;">Recent Visitor &amp; Gate Activity</h2>
-        <button class="btn btn-ghost btn-sm" id="refreshLogsBtn">Refresh</button>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-danger btn-sm" id="clearLogsBtn">Clear All Logs</button>
+          <button class="btn btn-ghost btn-sm" id="refreshLogsBtn">Refresh</button>
+        </div>
       </div>
       <div id="logsList" class="log-list"></div>
     </section>
@@ -1098,7 +1112,7 @@
   <nav class="mobile-nav">
     <button class="active" data-tab="kiosk">Voice</button>
     <button data-tab="residents">Residents</button>
-    <button data-tab="faces">Face ID</button>
+    <button data-tab="faces">Visitors</button>
     <button data-tab="alerts">Alerts<span id="mobileAlertCountBadge" class="tab-alert-count">0</span></button>
     <button data-tab="alert">Manual</button>
     <button data-tab="logs">Logs</button>
@@ -1232,6 +1246,52 @@
         <div style="display:flex; gap:10px; justify-content:flex-end;">
           <button type="button" class="btn btn-ghost" id="cancelEditFaceBtn">Cancel</button>
           <button type="submit" class="btn btn-emerald" id="saveEditFaceBtn">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- EDIT ACTIVITY LOG MODAL -->
+  <div class="modal-backdrop" id="editLogModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 style="font-size:1.1rem;">Edit Activity Log</h2>
+        <button class="btn btn-ghost btn-sm" id="closeEditLogBtn">Close</button>
+      </div>
+      <form id="editLogForm">
+        <input type="hidden" id="editLogId" />
+        <div class="form-grid">
+          <div class="field">
+            <label for="editLogVisitor">Visitor Name *</label>
+            <input type="text" id="editLogVisitor" required />
+          </div>
+          <div class="field">
+            <label for="editLogResident">Resident Name *</label>
+            <input type="text" id="editLogResident" required />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="editLogApt">Apartment</label>
+            <input type="text" id="editLogApt" />
+          </div>
+          <div class="field">
+            <label for="editLogGate">Gate Status</label>
+            <select id="editLogGate">
+              <option value="approved">Approved</option>
+              <option value="denied">Denied</option>
+              <option value="awaiting_approval">Awaiting Approval</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="editLogNotes">Notes / Record</label>
+          <textarea id="editLogNotes" rows="3" placeholder="Incident notes or details..."></textarea>
+        </div>
+        <div id="editLogBanner" class="banner" style="margin-top:0; margin-bottom:12px;"></div>
+        <div style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn btn-ghost" id="cancelEditLogBtn">Cancel</button>
+          <button type="submit" class="btn btn-emerald" id="saveEditLogBtn">Save Log</button>
         </div>
       </form>
     </div>
@@ -1552,11 +1612,14 @@
       }
     });
 
+    let logsCache = [];
+
     async function loadLogs() {
       const res = await fetch("/api/logs");
       const data = await res.json();
       const list = document.getElementById("logsList");
       const logs = data.logs || [];
+      logsCache = logs;
       if (!logs.length) {
         list.innerHTML = `<div class="empty">No visitor alerts sent yet.</div>`;
         return;
@@ -1571,7 +1634,7 @@
                 <div class="meta-line">
                   For <strong>${esc(l.resident_name)}</strong>${l.apartment ? ` (Apt ${esc(l.apartment)})` : ""}${l.recipient_phone ? ` • +${esc(l.recipient_phone)}` : ""}
                 </div>
-                ${l.face_detail ? `<div class="${["name_mismatch", "suspicious", "watchlist", "theft", "detained"].includes(l.face_status) ? "face-pill-warn" : "face-pill-ok"}">${esc(l.face_detail)}</div>` : ""}
+                ${l.face_detail ? `<div class="${["name_mismatch", "suspicious", "watchlist", "theft", "detained", "wanted"].includes(l.face_status) ? "face-pill-warn" : "face-pill-ok"}">${esc(l.face_detail)}</div>` : ""}
               </div>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
@@ -1587,10 +1650,86 @@
           <div class="card-actions">
             <button class="btn btn-emerald btn-sm" onclick="setGateStatus(${l.id}, 'approved')">Approve Gate</button>
             <button class="btn btn-danger btn-sm" onclick="setGateStatus(${l.id}, 'denied')">Deny</button>
+            <button class="btn btn-ghost btn-sm" onclick="openEditLogModal(${l.id})">Edit</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteLogEntry(${l.id})">Delete</button>
           </div>
         </div>
       `).join("");
     }
+
+    const editLogModal = document.getElementById("editLogModal");
+    window.openEditLogModal = function(id) {
+      const l = logsCache.find((x) => x.id === id);
+      if (!l) return;
+      document.getElementById("editLogId").value = String(l.id);
+      document.getElementById("editLogVisitor").value = l.visitor_name || "";
+      document.getElementById("editLogResident").value = l.resident_name || "";
+      document.getElementById("editLogApt").value = l.apartment || "";
+      document.getElementById("editLogGate").value = l.gate_status || "awaiting_approval";
+      document.getElementById("editLogNotes").value = l.notes || "";
+      document.getElementById("editLogBanner").className = "banner";
+      editLogModal.classList.add("open");
+    };
+    function closeEditLogModal() { editLogModal.classList.remove("open"); }
+    document.getElementById("closeEditLogBtn").addEventListener("click", closeEditLogModal);
+    document.getElementById("cancelEditLogBtn").addEventListener("click", closeEditLogModal);
+    editLogModal.addEventListener("click", (e) => { if (e.target === editLogModal) closeEditLogModal(); });
+
+    document.getElementById("editLogForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("editLogId").value;
+      const banner = document.getElementById("editLogBanner");
+      const btn = document.getElementById("saveEditLogBtn");
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+      try {
+        const res = await fetch(`/api/logs/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            visitor_name: document.getElementById("editLogVisitor").value.trim(),
+            resident_name: document.getElementById("editLogResident").value.trim(),
+            apartment: document.getElementById("editLogApt").value.trim(),
+            gate_status: document.getElementById("editLogGate").value,
+            notes: document.getElementById("editLogNotes").value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not update log.");
+        closeEditLogModal();
+        await loadLogs();
+        await loadSecurityAlerts(true);
+        await loadStatus(false);
+      } catch (err) {
+        banner.className = "banner err show";
+        banner.textContent = err.message || "Update failed.";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Save Log";
+      }
+    });
+
+    window.deleteLogEntry = async function(id) {
+      if (!confirm("¿Eliminar este registro del historial?")) return;
+      try {
+        const res = await fetch(`/api/logs/${id}`, { method: "DELETE" });
+        if (!res.ok) return;
+        await loadLogs();
+        await loadSecurityAlerts(true);
+        await loadStatus(false);
+      } catch (_) {}
+    };
+
+    document.getElementById("clearLogsBtn").addEventListener("click", async () => {
+      if (!confirm("¿Borrar TODOS los registros del historial de actividad?")) return;
+      try {
+        const res = await fetch("/api/logs", { method: "DELETE" });
+        if (!res.ok) return;
+        await loadLogs();
+        await loadSecurityAlerts(true);
+        await loadStatus(false);
+      } catch (_) {}
+    });
 
     // ================= FACE RECOGNITION DATABASE (ADMIN) =================
     let enrollCamStream = null;
@@ -1880,6 +2019,7 @@
         suspicious: { badge: "SOSPECHOSO",  cls: "badge-suspicious" },
         theft:      { badge: "ROBO",        cls: "badge-theft" },
         detained:   { badge: "DETENIDO",    cls: "badge-detained" },
+        wanted:     { badge: "BUSCADO",     cls: "badge-wanted" },
       };
       list.innerHTML = faces.map((f) => {
         const vStatus = (f.visitor_status || "normal").toLowerCase();
@@ -1897,6 +2037,7 @@
               <option value="suspicious"${vStatus === "suspicious" ? " selected" : ""}>⚠ Sospechoso</option>
               <option value="theft"${vStatus === "theft" ? " selected" : ""}>🚨 Robo</option>
               <option value="detained"${vStatus === "detained" ? " selected" : ""}>🚔 Detenido</option>
+              <option value="wanted"${vStatus === "wanted" ? " selected" : ""}>🎯 Buscado</option>
             </select>
           </div>` : "";
         return `
@@ -2063,9 +2204,10 @@
       });
     }
 
-    const FLAG_STATUSES = new Set(["theft", "detained", "suspicious", "watchlist"]);
-    const INCIDENT_STATUSES = new Set(["theft", "detained", "suspicious", "watchlist", "name_mismatch"]);
+    const FLAG_STATUSES = new Set(["wanted", "theft", "detained", "suspicious", "watchlist"]);
+    const INCIDENT_STATUSES = new Set(["wanted", "theft", "detained", "suspicious", "watchlist", "name_mismatch"]);
     const FLAG_LABELS = {
+      wanted: { title: "BUSCADO", cls: "badge-wanted" },
       theft: { title: "ROBO", cls: "badge-theft" },
       detained: { title: "DETENIDO", cls: "badge-detained" },
       suspicious: { title: "SOSPECHOSO", cls: "badge-suspicious" },
@@ -2185,7 +2327,10 @@
                     <textarea id="logRecord-${l.id}" placeholder="Escriba los detalles del incidente para dejar récord permanente...">${esc(l.notes || "")}</textarea>
                     <div class="record-actions">
                       <span class="record-saved-msg" id="logRecordMsg-${l.id}"></span>
-                      <button type="button" class="btn btn-primary btn-sm" onclick="saveLogRecord(${l.id})">Guardar Récord</button>
+                      <div style="display:flex; gap:6px;">
+                        <button type="button" class="btn btn-danger btn-sm" onclick="deleteLogEntry(${l.id})">Borrar</button>
+                        <button type="button" class="btn btn-primary btn-sm" onclick="saveLogRecord(${l.id})">Guardar Récord</button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2232,6 +2377,7 @@
                     <option value="suspicious"${vStatus === "suspicious" ? " selected" : ""}>⚠ Sospechoso</option>
                     <option value="theft"${vStatus === "theft" ? " selected" : ""}>🚨 Robo</option>
                     <option value="detained"${vStatus === "detained" ? " selected" : ""}>🚔 Detenido</option>
+                    <option value="wanted"${vStatus === "wanted" ? " selected" : ""}>🎯 Buscado</option>
                   </select>
                   ${renderAttachmentsBlock(f)}
                   <div class="record-box" style="margin-top:2px;">
@@ -2242,6 +2388,48 @@
                       <button type="button" class="btn btn-primary btn-sm" onclick="saveFaceRecord(${f.id})">Guardar Récord</button>
                     </div>
                   </div>
+                </div>
+              `;
+            }).join("");
+          }
+        }
+
+        // Also render unflagged visitors inside Security Alerts so staff can classify any visitor right here
+        const unflaggedList = document.getElementById("unflaggedVisitorsList");
+        if (unflaggedList) {
+          const otherVisitors = faces.filter(
+            (f) => f.role === "visitor" && !FLAG_STATUSES.has((f.visitor_status || "").toLowerCase())
+          );
+          if (!otherVisitors.length) {
+            unflaggedList.innerHTML = `<div class="empty" style="grid-column:1/-1;">No hay otros visitantes pendientes de clasificar.</div>`;
+          } else {
+            unflaggedList.innerHTML = otherVisitors.map((f) => {
+              const vStatus = (f.visitor_status || "normal").toLowerCase();
+              const lastVisit = findLatestVisit(f);
+              const dtStr = formatPhotoDateTime(lastVisit ? lastVisit.created_at : f.created_at);
+              const visitedLine = lastVisit
+                ? `<div class="meta-line" style="font-size:0.8rem; margin-top:4px;">Visitó a: <strong>${esc(lastVisit.resident_name)}</strong>${lastVisit.apartment ? ` (Apt ${esc(lastVisit.apartment)})` : ""}</div>`
+                : "";
+              return `
+                <div class="card${vStatus === "recurring" ? " card-recurring" : ""}" style="display:flex; flex-direction:column; gap:10px;">
+                  <div style="display:flex; gap:12px; align-items:center;">
+                    ${f.photo_data ? `<img class="snap-thumb" src="${f.photo_data}" alt="${esc(f.label)}" title="Click to view full size" onclick="openPhotoLightbox(this.src, '${esc(f.label)}', '${esc("Foto: " + dtStr)}')" />` : `<div class="snap-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:0.75rem;">No Photo</div>`}
+                    <div style="min-width:0; flex:1;">
+                      <div class="card-title" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Visitante: ${esc(f.label)}</div>
+                      ${vStatus === "recurring" ? `<span class="badge badge-recurring" style="margin-top:4px; display:inline-block;">RECURRENTE</span>` : ""}
+                      <div class="photo-timestamp">Foto: ${esc(dtStr)}</div>
+                      ${visitedLine}
+                    </div>
+                  </div>
+                  <select class="vstatus-select st-${esc(vStatus)}" onchange="setVisitorStatus(${f.id}, this.value)" aria-label="Classify visitor status">
+                    <option value="normal"${vStatus === "normal" ? " selected" : ""}>Estado: Normal</option>
+                    <option value="recurring"${vStatus === "recurring" ? " selected" : ""}>✓ Visitante Recurrente</option>
+                    <option value="watchlist">👁 En Vela / Observación</option>
+                    <option value="suspicious">⚠ Sospechoso</option>
+                    <option value="theft">🚨 Robo</option>
+                    <option value="detained">🚔 Detenido</option>
+                    <option value="wanted">🎯 Buscado</option>
+                  </select>
                 </div>
               `;
             }).join("");
