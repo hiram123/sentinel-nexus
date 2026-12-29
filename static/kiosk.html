@@ -368,6 +368,43 @@
       color: #e2e8f0;
     }
 
+    /* Hands-free greeting wake toggle pill */
+    .wake-pill {
+      width: 100%;
+      max-width: 390px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(5, 18, 38, 0.72);
+      color: #cbd5e1;
+      font-size: 0.82rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      transition: border-color 0.2s, box-shadow 0.2s, color 0.2s;
+    }
+    .wake-pill.armed {
+      border-color: #34d399;
+      color: #d1fae5;
+      box-shadow: 0 0 14px rgba(16, 185, 129, 0.28);
+    }
+    .wake-badge {
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      background: rgba(148, 163, 184, 0.2);
+      color: #cbd5e1;
+    }
+    .wake-pill.armed .wake-badge {
+      background: rgba(16, 185, 129, 0.25);
+      color: #6ee7b7;
+    }
+
     /* Info rows (Visitor / Resident / Plate) */
     .info-stack {
       width: 100%;
@@ -737,6 +774,12 @@
         </svg>
       </div>
 
+      <!-- HANDS-FREE VOICE GREETING WAKE BUTTON -->
+      <button type="button" class="wake-pill" id="wakeToggleBtn" title="Say Hola / Buenas tardes / Hello to auto-start check-in">
+        <span id="wakeToggleText">Hands-Free Greeting ("Hello / Hola")</span>
+        <span class="wake-badge" id="wakeBadge">OFF</span>
+      </button>
+
       <!-- FACE RECOGNITION CAPTURE STRIP -->
       <div class="face-strip" id="faceStrip">
         <div class="face-thumb-wrap">
@@ -824,6 +867,7 @@
 
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     let kioskActive = false;
+    let wakeEnabled = false;
     let kioskRunId = 0;
     let activeRecognition = null;
     let kioskPendingLogId = null;
@@ -852,7 +896,13 @@
         lblResident: "RESIDENT / APT",
         lblPlate: "LICENSE PLATE",
         standby: "Standing by at gate.",
-        askName: "Welcome to Sentinel Nexus. Please say your full name.",
+        askName: "Face verified. Please say your full name.",
+        faceLookPrompt: "Welcome to Sentinel Nexus. Please look directly at the camera so I can verify your face.",
+        faceCenterReminder: "I cannot see your face yet. Please center your face in front of the camera.",
+        faceCameraRequired: "Camera access is required for gate check-in. Please allow camera access and tap Start again.",
+        faceVerifyFailed: "Could not verify a human face. Please look straight at the camera and try again.",
+        wakeLabel: 'Hands-Free Greeting ("Hello / Hola")',
+        wakeArmedMsg: 'Listening for greeting ("Hello", "Hola", "Buenas tardes")...',
         retryPrefix: "Let's try again.",
         retryNameSpell: "Okay—say your name again, spell it letter by letter, or type it in the box below.",
         spellPlaceholder: "Type or spell full name...",
@@ -898,7 +948,13 @@
         lblResident: "RESIDENTE / APT",
         lblPlate: "TABLILLA",
         standby: "En espera en el portón.",
-        askName: "Bienvenido a Sentinel Nexus. Diga su nombre completo.",
+        askName: "Rostro verificado. Diga su nombre completo.",
+        faceLookPrompt: "Bienvenido a Sentinel Nexus. Por favor mire directo a la cámara para verificar su rostro.",
+        faceCenterReminder: "Todavía no veo su rostro. Por favor centre su cara frente a la cámara.",
+        faceCameraRequired: "Se requiere acceso a la cámara para registrarse. Permita la cámara y toque iniciar de nuevo.",
+        faceVerifyFailed: "No pude verificar un rostro humano. Mire de frente a la cámara e intente de nuevo.",
+        wakeLabel: 'Saludo Manos Libres ("Hola / Buenas tardes")',
+        wakeArmedMsg: 'Escuchando saludo ("Hola", "Buenas tardes", "Hello")...',
         retryPrefix: "Intentemos de nuevo.",
         retryNameSpell: "De acuerdo—diga su nombre de nuevo, deletréelo letra por letra, o escríbalo en la caja abajo.",
         spellPlaceholder: "Escriba o deletree su nombre...",
@@ -939,11 +995,13 @@
       const s = S();
       document.getElementById("lblVisitor").textContent = s.lblVisitor;
       document.getElementById("lblResident").textContent = s.lblResident;
+      const wakeTxt = document.getElementById("wakeToggleText");
+      if (wakeTxt) wakeTxt.textContent = s.wakeLabel;
       if (!kioskActive && !kioskPendingLogId) {
         document.getElementById("kioskPrompt").innerHTML = s.introHtml;
         document.getElementById("orbLabel").textContent = s.ready;
         document.getElementById("startBtnLabel").textContent = s.start;
-        document.getElementById("statusMsg").textContent = s.standby;
+        document.getElementById("statusMsg").textContent = wakeEnabled ? s.wakeArmedMsg : s.standby;
       }
     }
 
@@ -1506,9 +1564,114 @@
       }
     }
 
+    let wakeRecognition = null;
+    let wakeRestartTimer = null;
+
+    function detectGreetingLanguage(text) {
+      const t = normalizeSpeech(text);
+      if (/\b(hola|buenos dias|buenas tardes|buenas noches|buenas|saludos|disculpa|permiso|abrir|porton)\b/.test(t)) {
+        return "es";
+      }
+      if (/\b(hello|hi|hey|good morning|good afternoon|good evening|sentinel|excuse me|open gate)\b/.test(t)) {
+        return "en";
+      }
+      return null;
+    }
+
+    function stopWakeListener() {
+      if (wakeRestartTimer) { clearTimeout(wakeRestartTimer); wakeRestartTimer = null; }
+      if (wakeRecognition) {
+        const wr = wakeRecognition;
+        wakeRecognition = null;
+        try { wr.onend = null; wr.onerror = null; wr.onresult = null; wr.abort(); } catch (_) {}
+      }
+    }
+
+    function updateWakeUI() {
+      const btn = document.getElementById("wakeToggleBtn");
+      const badge = document.getElementById("wakeBadge");
+      if (!btn || !badge) return;
+      btn.classList.toggle("armed", wakeEnabled);
+      badge.textContent = wakeEnabled ? "ON" : "OFF";
+      if (!kioskActive && !kioskPendingLogId) {
+        document.getElementById("statusMsg").textContent = wakeEnabled ? S().wakeArmedMsg : S().standby;
+      }
+    }
+
+    function startWakeListener() {
+      if (!wakeEnabled || kioskActive || kioskPendingLogId || !SpeechRec || !window.isSecureContext) return;
+      stopWakeListener();
+      try {
+        const rec = new SpeechRec();
+        wakeRecognition = rec;
+        rec.lang = S().recLang;
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+        rec.onresult = (event) => {
+          if (!wakeEnabled || kioskActive || kioskPendingLogId) return;
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const spoken = (event.results[i]?.[0]?.transcript || "").trim();
+            if (!spoken) continue;
+            const detectedLang = detectGreetingLanguage(spoken);
+            if (detectedLang) {
+              stopWakeListener();
+              if (langSelect.value !== detectedLang) {
+                langSelect.value = detectedLang;
+                localStorage.setItem("sentinel_kiosk_lang", detectedLang);
+                applyLanguageUI();
+              }
+              startKioskFlow();
+              return;
+            }
+          }
+        };
+        rec.onerror = (ev) => {
+          if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+            wakeEnabled = false;
+            stopWakeListener();
+            updateWakeUI();
+            showError("Microphone blocked—allow mic access to use Hands-Free Greeting.");
+          }
+        };
+        rec.onend = () => {
+          if (wakeRecognition === rec) wakeRecognition = null;
+          if (wakeEnabled && !kioskActive && !kioskPendingLogId) {
+            wakeRestartTimer = setTimeout(startWakeListener, 550);
+          }
+        };
+        rec.start();
+      } catch (_) {}
+    }
+
+    document.getElementById("wakeToggleBtn").addEventListener("click", async () => {
+      showError("");
+      if (wakeEnabled) {
+        wakeEnabled = false;
+        stopWakeListener();
+        updateWakeUI();
+        return;
+      }
+      if (!window.isSecureContext || !SpeechRec) {
+        showError("Hands-Free Greeting requires HTTPS and Chrome/Safari speech support.");
+        return;
+      }
+      ensureAudioCtx();
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+        s.getTracks().forEach((t) => t.stop());
+      } catch (_) {
+        showError("Microphone permission is required for Hands-Free Greeting.");
+        return;
+      }
+      wakeEnabled = true;
+      updateWakeUI();
+      if (!kioskActive && !kioskPendingLogId) startWakeListener();
+    });
+
     async function captureAndScanFace(myRun) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        return { photoData: "", descriptor: null, identify: null };
+        return { ok: false, reason: "camera_required", photoData: "", descriptor: null, identify: null };
       }
       let stream = null;
       try {
@@ -1517,14 +1680,7 @@
           video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 } },
         });
       } catch (_) {
-        // Fallback to audio-only if visitor denies camera or no camera exists
-        try {
-          const aud = await navigator.mediaDevices.getUserMedia({ audio: true });
-          aud.getTracks().forEach((t) => t.stop());
-        } catch (micErr) {
-          throw micErr;
-        }
-        return { photoData: "", descriptor: null, identify: null };
+        return { ok: false, reason: "camera_required", photoData: "", descriptor: null, identify: null };
       }
 
       // Immediately release microphone track so SpeechRecognition is never locked
@@ -1540,12 +1696,16 @@
 
       try {
         await vid.play();
-        await new Promise((r) => setTimeout(r, 450));
-        if (!kioskActive || myRun !== kioskRunId) { stopCameraStream(); return { photoData: "", descriptor: null, identify: null }; }
+        if (!kioskActive || myRun !== kioskRunId) {
+          stopCameraStream();
+          return { ok: false, reason: "cancelled", photoData: "", descriptor: null, identify: null };
+        }
 
+        // Greet and instruct visitor to look at the camera while models warm up & scan
+        const promptPromise = speakText(S().faceLookPrompt);
         const modelsReady = await Promise.race([
           ensureFaceModels(),
-          new Promise((r) => setTimeout(() => r(false), 10000)),
+          new Promise((r) => setTimeout(() => r(false), 12000)),
         ]);
 
         const snap = document.createElement("canvas");
@@ -1559,40 +1719,59 @@
 
         let descriptor = null;
         let photoData = "";
+        let reminded = false;
+        const deadline = Date.now() + 18000;
+
         if (modelsReady && window.faceapi) {
           const opts = new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.72 });
-          for (let i = 0; i < 6; i++) {
+          while (Date.now() < deadline) {
             if (!kioskActive || myRun !== kioskRunId) break;
-            sctx.drawImage(vid, 0, 0, targetW, targetH);
-            try {
-              const det = await window.faceapi
-                .detectSingleFace(snap, opts)
-                .withFaceLandmarks()
-                .withFaceDescriptor();
-              if (isRealHumanFace(det, 0.72)) {
-                descriptor = Array.from(det.descriptor);
-                photoData = snap.toDataURL("image/jpeg", 0.72);
-                break;
+            if (vid.readyState >= 2) {
+              sctx.drawImage(vid, 0, 0, targetW, targetH);
+              try {
+                const det = await window.faceapi
+                  .detectSingleFace(snap, opts)
+                  .withFaceLandmarks()
+                  .withFaceDescriptor();
+                if (isRealHumanFace(det, 0.72)) {
+                  descriptor = Array.from(det.descriptor);
+                  photoData = snap.toDataURL("image/jpeg", 0.74);
+                  break;
+                }
+              } catch (_) {}
+            }
+            if (!reminded && Date.now() > deadline - 10500) {
+              reminded = true;
+              setFaceStrip("alert", S().faceNotFoundTitle, S().faceNotFoundSub, "");
+              await promptPromise.catch(() => {});
+              if (kioskActive && myRun === kioskRunId) {
+                speakText(S().faceCenterReminder);
               }
-            } catch (_) {}
-            if (i < 5) await new Promise((r) => setTimeout(r, 300));
+            }
+            await new Promise((r) => setTimeout(r, 320));
           }
         }
 
         stopCameraStream();
-        if (!kioskActive || myRun !== kioskRunId) return { photoData: "", descriptor: null, identify: null };
+        await promptPromise.catch(() => {});
+        if (!kioskActive || myRun !== kioskRunId) {
+          return { ok: false, reason: "cancelled", photoData: "", descriptor: null, identify: null };
+        }
+
+        if (!descriptor || !photoData) {
+          setFaceStrip("alert", S().faceNotFoundTitle, S().faceNotFoundSub, "");
+          return { ok: false, reason: "no_face", photoData: "", descriptor: null, identify: null };
+        }
 
         let identify = null;
-        if (descriptor) {
-          try {
-            const idRes = await fetch("/api/kiosk/face-identify", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ descriptor, photo_data: photoData, auto_open_resident: true }),
-            });
-            if (idRes.ok) identify = await idRes.json();
-          } catch (_) {}
-        }
+        try {
+          const idRes = await fetch("/api/kiosk/face-identify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ descriptor, photo_data: photoData, auto_open_resident: true }),
+          });
+          if (idRes.ok) identify = await idRes.json();
+        } catch (_) {}
 
         if (identify && identify.matched && identify.profile) {
           if (identify.profile.role === "resident") {
@@ -1600,16 +1779,14 @@
           } else {
             setFaceStrip("verified", "FACE ID", S().faceRecognizedVisitor(identify.profile.label, identify.confidence), photoData);
           }
-        } else if (descriptor && photoData) {
-          setFaceStrip("scanning", "FACE ID", S().faceCaptured, photoData);
         } else {
-          setFaceStrip("alert", S().faceNotFoundTitle, S().faceNotFoundSub, "");
+          setFaceStrip("verified", "FACE ID", S().faceCaptured, photoData);
         }
 
-        return { photoData, descriptor, identify };
+        return { ok: true, reason: "verified", photoData, descriptor, identify };
       } catch (_) {
         stopCameraStream();
-        return { photoData: "", descriptor: null, identify: null };
+        return { ok: false, reason: "no_face", photoData: "", descriptor: null, identify: null };
       }
     }
 
@@ -1628,12 +1805,14 @@
       document.getElementById("startBtnLabel").textContent = S().start;
       if (resetText) {
         setFaceStrip(null);
-        setVisual("idle", S().ready, S().standby);
+        setVisual("idle", S().ready, wakeEnabled ? S().wakeArmedMsg : S().standby);
         document.getElementById("kioskPrompt").innerHTML = S().introHtml;
+        if (wakeEnabled) setTimeout(startWakeListener, 700);
       }
     }
 
     async function startKioskFlow() {
+      stopWakeListener();
       stopKiosk(false);
       const myRun = ++kioskRunId;
       showError("");
@@ -1656,6 +1835,17 @@
         const faceScan = await captureAndScanFace(myRun);
         if (!kioskActive || myRun !== kioskRunId) return;
 
+        // STRICT GATEKEEPER: Never proceed to Step 2 (asking name) without a verified human face!
+        if (!faceScan.ok) {
+          const msg = faceScan.reason === "camera_required"
+            ? S().faceCameraRequired
+            : S().faceVerifyFailed;
+          showError(msg);
+          await speakText(msg);
+          stopKiosk(true);
+          return;
+        }
+
         // Enrolled resident recognized -> gate already opened automatically!
         if (faceScan.identify && faceScan.identify.gate_opened && faceScan.identify.profile) {
           const rLabel = faceScan.identify.profile.label;
@@ -1668,6 +1858,7 @@
           setVisual("approved", S().approvedLbl, S().approvedMsg(rLabel));
           await speakText(S().faceWelcomeResident(rLabel));
           setVisual("approved", S().approvedLbl, S().approvedMsg(rLabel));
+          if (wakeEnabled) setTimeout(startWakeListener, 4000);
           return;
         }
 
@@ -1773,6 +1964,7 @@
           await speakText(S().deniedSpeak);
           setVisual("denied", S().deniedLbl, S().deniedMsg);
         }
+        if (wakeEnabled) setTimeout(startWakeListener, 4000);
       } catch (_) {}
     }, 2500);
   </script>
