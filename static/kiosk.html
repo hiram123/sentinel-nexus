@@ -1250,11 +1250,19 @@
     function speakBrowserFallback(text, seq) {
       return new Promise((resolve) => {
         if (seq !== speakSeq || !("speechSynthesis" in window)) { resolve(); return; }
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(guard);
+          resolve();
+        };
+        const guard = setTimeout(finish, Math.max(7500, (text || "").length * 125));
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(text);
         u.lang = S().recLang;
-        u.onend = () => resolve();
-        u.onerror = () => resolve();
+        u.onend = finish;
+        u.onerror = finish;
         window.speechSynthesis.speak(u);
       });
     }
@@ -1323,6 +1331,7 @@
         audio.volume = 1.0;
         audio.playsInline = true;
         audio.src = url;
+        try { audio.load(); } catch (_) {}
         activeAudioEl = audio;
         // On iOS Safari, reuse the pre-unlocked audio element directly so speaker volume stays loud after camera/mic dialogs
         if (!isIOS) {
@@ -1347,7 +1356,9 @@
           } catch (_) {}
         }
         let settled = false;
+        let safetyTimer = null;
         const cleanup = () => {
+          if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
           audio.onended = null;
           audio.onerror = null;
           if (activeAudioObjectUrl === url) {
@@ -1364,6 +1375,7 @@
           cleanup();
           resolve();
         };
+        safetyTimer = setTimeout(finishClean, Math.max(12000, (text || "").length * 165));
         activeAudioResolve = finishClean;
         audio.onended = finishClean;
         audio.onerror = () => {
@@ -1915,12 +1927,19 @@
       }
     }
 
-    function scheduleAutoReset(expectedRunId, delayMs = 4500) {
+    function scheduleAutoReset(expectedRunId, delayMs = 4500, reloadPage = true) {
       clearAutoReset();
       autoResetTimer = setTimeout(() => {
         autoResetTimer = null;
         if (kioskActive || kioskPendingLogId || kioskRunId !== expectedRunId) return;
         stopKiosk(true);
+        if (reloadPage) {
+          setTimeout(() => {
+            if (!kioskActive && !kioskPendingLogId) {
+              window.location.reload();
+            }
+          }, 150);
+        }
       }, delayMs);
     }
 
@@ -1978,9 +1997,16 @@
           const msg = faceScan.reason === "camera_required"
             ? S().faceCameraRequired
             : S().faceVerifyFailed;
+          kioskActive = false;
+          document.getElementById("startBtn").classList.remove("active");
+          document.getElementById("startBtnLabel").textContent = S().start;
+          playChime("denied");
           showError(msg);
+          setVisual("denied", S().faceNotFoundTitle, msg);
           await speakText(msg);
-          stopKiosk(true);
+          if (myRun !== kioskRunId) return;
+          setVisual("denied", S().faceNotFoundTitle, msg);
+          scheduleAutoReset(myRun, 2500, true);
           return;
         }
 
@@ -1997,15 +2023,19 @@
           await speakText(S().faceWelcomeResident(rLabel));
           if (myRun !== kioskRunId) return;
           setVisual("approved", S().approvedLbl, S().approvedMsg(rLabel));
-          scheduleAutoReset(myRun, 4500);
+          scheduleAutoReset(myRun, 4500, true);
           return;
         }
 
         const visitor = await askAndConfirm(S().askName, "kVisitor", "rowVisitor");
         if (!kioskActive || myRun !== kioskRunId) return;
         if (!visitor) {
+          kioskActive = false;
+          document.getElementById("startBtn").classList.remove("active");
+          document.getElementById("startBtnLabel").textContent = S().start;
           await speakText(S().nameFailed);
-          stopKiosk();
+          if (myRun !== kioskRunId) return;
+          scheduleAutoReset(myRun, 2000, true);
           return;
         }
 
@@ -2015,7 +2045,15 @@
             attempt === 0 ? S().askResident(visitor) : S().retryResident,
             1
           );
-          if (!kioskActive || myRun !== kioskRunId || !who) { stopKiosk(); return; }
+          if (!kioskActive || myRun !== kioskRunId || !who) {
+            if (myRun === kioskRunId) {
+              kioskActive = false;
+              document.getElementById("startBtn").classList.remove("active");
+              document.getElementById("startBtnLabel").textContent = S().start;
+              scheduleAutoReset(myRun, 1500, true);
+            }
+            return;
+          }
           const res = await fetch("/api/kiosk/match", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -2026,8 +2064,12 @@
         }
         if (!kioskActive || myRun !== kioskRunId) return;
         if (!matched) {
+          kioskActive = false;
+          document.getElementById("startBtn").classList.remove("active");
+          document.getElementById("startBtnLabel").textContent = S().start;
           await speakText(S().residentFailed);
-          stopKiosk();
+          if (myRun !== kioskRunId) return;
+          scheduleAutoReset(myRun, 2500, true);
           return;
         }
 
@@ -2058,14 +2100,21 @@
           setVisual("awaiting", S().awaiting, S().awaitingMsg(resName));
           document.getElementById("kioskPrompt").textContent = S().awaitingMsg(resName);
         } else {
+          kioskActive = false;
+          document.getElementById("startBtn").classList.remove("active");
+          document.getElementById("startBtnLabel").textContent = S().start;
           showError(alertData.error || "Could not send WhatsApp alert.");
           await speakText(S().sendError);
-          stopKiosk();
+          if (myRun !== kioskRunId) return;
+          scheduleAutoReset(myRun, 2500, true);
         }
       } catch (err) {
         if (myRun !== kioskRunId) return;
+        kioskActive = false;
+        document.getElementById("startBtn").classList.remove("active");
+        document.getElementById("startBtnLabel").textContent = S().start;
         showError(err.message || "Voice check-in error.");
-        stopKiosk();
+        scheduleAutoReset(myRun, 2500, true);
       }
     }
 
@@ -2107,7 +2156,7 @@
           if (decidedRunId !== kioskRunId) return;
           setVisual("denied", S().deniedLbl, S().deniedMsg);
         }
-        scheduleAutoReset(decidedRunId, 4500);
+        scheduleAutoReset(decidedRunId, 4500, true);
       } catch (_) {}
     }, 2500);
   </script>
