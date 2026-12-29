@@ -11,6 +11,7 @@
   <link rel="icon" href="/icon.svg?v=2" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.png?v=2" />
   <title>Sentinel Nexus — Admin Dashboard</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
   <style>
     :root {
       --bg: #0b1120;
@@ -569,6 +570,60 @@
       border-radius: var(--radius);
     }
 
+    .snap-thumb {
+      width: 68px;
+      height: 68px;
+      border-radius: 12px;
+      object-fit: cover;
+      border: 1.5px solid rgba(56, 189, 248, 0.55);
+      background: #020617;
+      flex-shrink: 0;
+    }
+
+    .face-pill-ok {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #6ee7b7;
+    }
+
+    .face-pill-warn {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 4px 10px;
+      border-radius: 10px;
+      font-size: 0.78rem;
+      font-weight: 800;
+      background: rgba(245, 158, 11, 0.18);
+      border: 1px solid rgba(245, 158, 11, 0.65);
+      color: #fde68a;
+    }
+
+    .face-enroll-preview {
+      width: 100%;
+      max-width: 320px;
+      aspect-ratio: 4/3;
+      border-radius: 14px;
+      background: #020617;
+      border: 1.5px solid rgba(56, 189, 248, 0.45);
+      object-fit: cover;
+      transform: scaleX(-1);
+      display: none;
+      margin: 10px auto;
+    }
+
+    .faces-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+
     @media (max-width: 680px) {
       .desktop-tabs { display: none; }
       .mobile-nav { display: flex; gap: 6px; }
@@ -619,6 +674,7 @@
     <nav class="desktop-tabs">
       <button class="tab-btn active" data-tab="kiosk">AI Voice Kiosk</button>
       <button class="tab-btn" data-tab="residents">Residents Directory</button>
+      <button class="tab-btn" data-tab="faces">Face Database</button>
       <button class="tab-btn" data-tab="alert">Manual Alert</button>
       <button class="tab-btn" data-tab="logs">Gate Activity Log</button>
     </nav>
@@ -720,6 +776,46 @@
       </div>
     </section>
 
+    <!-- FACE DATABASE VIEW -->
+    <section id="view-faces" class="view">
+      <div class="card" style="margin-bottom:14px;">
+        <h2 style="font-size:1.05rem; margin-bottom:6px;">Enroll Face ID (Camera)</h2>
+        <p style="font-size:0.84rem; color:var(--muted); margin-bottom:14px;">
+          Enroll a resident for automatic gate opening, or a trusted visitor. Every first-time visitor at the kiosk is also saved automatically so Sentinel Nexus spots name/face mismatches.
+        </p>
+        <div class="form-grid">
+          <div class="field">
+            <label for="faceRoleSelect">Profile Role</label>
+            <select id="faceRoleSelect">
+              <option value="resident">Resident (Auto-Open Gate on Face Match)</option>
+              <option value="visitor">Visitor (Identity Verification)</option>
+            </select>
+          </div>
+          <div class="field" id="faceResidentWrap">
+            <label for="faceResidentSelect">Link to Resident</label>
+            <select id="faceResidentSelect"></select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="faceLabelInput">Full Name *</label>
+          <input type="text" id="faceLabelInput" placeholder="e.g. Hiram Carrasquillo" />
+        </div>
+        <video id="enrollVideo" class="face-enroll-preview" autoplay playsinline muted></video>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
+          <button type="button" class="btn btn-primary btn-sm" id="startEnrollCamBtn">Start Camera</button>
+          <button type="button" class="btn btn-emerald btn-sm" id="captureEnrollBtn" style="display:none;">Capture &amp; Save Face</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="stopEnrollCamBtn" style="display:none;">Stop Camera</button>
+        </div>
+        <div id="faceEnrollBanner" class="banner"></div>
+      </div>
+
+      <div class="toolbar" style="justify-content:space-between; align-items:center;">
+        <h2 style="font-size:1.05rem;">Enrolled Faces Database</h2>
+        <button class="btn btn-ghost btn-sm" id="refreshFacesBtn">Refresh</button>
+      </div>
+      <div id="facesList" class="faces-grid"></div>
+    </section>
+
     <!-- LOGS VIEW -->
     <section id="view-logs" class="view">
       <div class="toolbar" style="justify-content:space-between; align-items:center;">
@@ -736,10 +832,11 @@
   </main>
 
   <nav class="mobile-nav">
-    <button class="active" data-tab="kiosk">AI Voice</button>
+    <button class="active" data-tab="kiosk">Voice</button>
     <button data-tab="residents">Residents</button>
+    <button data-tab="faces">Face ID</button>
     <button data-tab="alert">Manual</button>
-    <button data-tab="logs">Gate Log</button>
+    <button data-tab="logs">Logs</button>
   </nav>
 
   <!-- ADMIN PIN LOCK OVERLAY (active when ADMIN_PIN is configured) -->
@@ -826,6 +923,8 @@
         btn.classList.toggle("active", btn.dataset.tab === tab);
       });
       if (tab === "logs") loadLogs();
+      if (tab === "faces") loadFaces();
+      if (tab !== "faces") stopEnrollCamera();
     }
 
     document.querySelectorAll("[data-tab]").forEach((btn) => {
@@ -1085,10 +1184,14 @@
       list.innerHTML = logs.map((l) => `
         <div class="card">
           <div class="card-head">
-            <div>
-              <div class="card-title">Visitor: ${esc(l.visitor_name)}</div>
-              <div class="meta-line">
-                For <strong>${esc(l.resident_name)}</strong>${l.apartment ? ` (Apt ${esc(l.apartment)})` : ""} • +${esc(l.recipient_phone)}
+            <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+              ${l.photo_data ? `<img class="snap-thumb" src="${l.photo_data}" alt="Snapshot of ${esc(l.visitor_name)}" />` : ""}
+              <div style="min-width:0;">
+                <div class="card-title">Visitor: ${esc(l.visitor_name)}</div>
+                <div class="meta-line">
+                  For <strong>${esc(l.resident_name)}</strong>${l.apartment ? ` (Apt ${esc(l.apartment)})` : ""}${l.recipient_phone ? ` • +${esc(l.recipient_phone)}` : ""}
+                </div>
+                ${l.face_detail ? `<div class="${l.face_status === "name_mismatch" ? "face-pill-warn" : "face-pill-ok"}">${esc(l.face_detail)}</div>` : ""}
               </div>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
@@ -1108,6 +1211,187 @@
         </div>
       `).join("");
     }
+
+    // ================= FACE RECOGNITION DATABASE (ADMIN) =================
+    let enrollCamStream = null;
+    let adminFaceModelsPromise = null;
+    const ADMIN_FACE_MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model";
+
+    function ensureAdminFaceModels() {
+      if (adminFaceModelsPromise) return adminFaceModelsPromise;
+      adminFaceModelsPromise = (async () => {
+        for (let i = 0; i < 20 && !window.faceapi; i++) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        if (!window.faceapi) throw new Error("Face AI library failed to load.");
+        await Promise.all([
+          window.faceapi.nets.tinyFaceDetector.loadFromUri(ADMIN_FACE_MODEL_URL),
+          window.faceapi.nets.faceLandmark68TinyNet.loadFromUri(ADMIN_FACE_MODEL_URL),
+          window.faceapi.nets.faceRecognitionNet.loadFromUri(ADMIN_FACE_MODEL_URL),
+        ]);
+        return true;
+      })().catch((err) => {
+        adminFaceModelsPromise = null;
+        throw err;
+      });
+      return adminFaceModelsPromise;
+    }
+
+    function populateFaceResidentSelect() {
+      const sel = document.getElementById("faceResidentSelect");
+      if (!sel) return;
+      sel.innerHTML = `<option value="">-- Optional: link to resident --</option>` + residentsCache.map((r) => {
+        const name = `${r.first_name} ${r.last_name}`.trim();
+        const apt = r.apartment ? ` (Apt ${r.apartment})` : "";
+        return `<option value="${r.id}" data-name="${esc(name)}">${esc(name + apt)}</option>`;
+      }).join("");
+    }
+
+    document.getElementById("faceResidentSelect").addEventListener("change", (e) => {
+      const opt = e.target.selectedOptions[0];
+      if (opt && opt.dataset.name) {
+        document.getElementById("faceLabelInput").value = opt.dataset.name;
+      }
+    });
+
+    document.getElementById("faceRoleSelect").addEventListener("change", (e) => {
+      document.getElementById("faceResidentWrap").style.display = e.target.value === "resident" ? "block" : "none";
+    });
+
+    function stopEnrollCamera() {
+      if (enrollCamStream) {
+        try { enrollCamStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        enrollCamStream = null;
+      }
+      const vid = document.getElementById("enrollVideo");
+      if (vid) { vid.srcObject = null; vid.style.display = "none"; }
+      const capBtn = document.getElementById("captureEnrollBtn");
+      const stopBtn = document.getElementById("stopEnrollCamBtn");
+      if (capBtn) capBtn.style.display = "none";
+      if (stopBtn) stopBtn.style.display = "none";
+    }
+
+    document.getElementById("startEnrollCamBtn").addEventListener("click", async () => {
+      const banner = document.getElementById("faceEnrollBanner");
+      banner.className = "banner";
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error("Camera requires HTTPS or localhost.");
+        }
+        enrollCamStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 } },
+        });
+        const vid = document.getElementById("enrollVideo");
+        vid.srcObject = enrollCamStream;
+        vid.style.display = "block";
+        await vid.play();
+        document.getElementById("captureEnrollBtn").style.display = "inline-flex";
+        document.getElementById("stopEnrollCamBtn").style.display = "inline-flex";
+        banner.className = "banner ok show";
+        banner.textContent = "Loading Face Recognition AI models... Look straight at the camera and tap Capture & Save Face.";
+        await ensureAdminFaceModels();
+        banner.textContent = "Face AI ready! Center the face in the frame and click Capture & Save Face.";
+      } catch (err) {
+        banner.className = "banner err show";
+        banner.textContent = err.message || "Could not start camera.";
+      }
+    });
+
+    document.getElementById("stopEnrollCamBtn").addEventListener("click", stopEnrollCamera);
+
+    document.getElementById("captureEnrollBtn").addEventListener("click", async () => {
+      const banner = document.getElementById("faceEnrollBanner");
+      const btn = document.getElementById("captureEnrollBtn");
+      const label = document.getElementById("faceLabelInput").value.trim();
+      const role = document.getElementById("faceRoleSelect").value;
+      const resId = role === "resident" ? (document.getElementById("faceResidentSelect").value || null) : null;
+      if (!label) {
+        banner.className = "banner err show";
+        banner.textContent = "Please enter the person's Full Name first.";
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Scanning face...";
+      try {
+        await ensureAdminFaceModels();
+        const vid = document.getElementById("enrollVideo");
+        const snap = document.createElement("canvas");
+        const vw = vid.videoWidth || 320;
+        const vh = vid.videoHeight || 240;
+        snap.width = 280;
+        snap.height = Math.max(160, Math.round((vh / vw) * 280));
+        snap.getContext("2d").drawImage(vid, 0, 0, snap.width, snap.height);
+
+        const det = await window.faceapi
+          .detectSingleFace(snap, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 }))
+          .withFaceLandmarks(true)
+          .withFaceDescriptor();
+        if (!det || !det.descriptor) {
+          throw new Error("No face detected—move closer with good lighting and try again.");
+        }
+        const photoData = snap.toDataURL("image/jpeg", 0.74);
+        const res = await fetch("/api/faces", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            label,
+            role,
+            resident_id: resId,
+            descriptor: Array.from(det.descriptor),
+            photo_data: photoData,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not save face profile.");
+
+        stopEnrollCamera();
+        document.getElementById("faceLabelInput").value = "";
+        banner.className = "banner ok show";
+        banner.textContent = `Saved Face ID for "${label}" permanently in your database!`;
+        await loadFaces();
+      } catch (err) {
+        banner.className = "banner err show";
+        banner.textContent = err.message || "Face capture failed.";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Capture & Save Face";
+      }
+    });
+
+    async function loadFaces() {
+      populateFaceResidentSelect();
+      const res = await fetch("/api/faces");
+      const data = await res.json();
+      const list = document.getElementById("facesList");
+      const faces = data.faces || [];
+      if (!faces.length) {
+        list.innerHTML = `<div class="empty" style="grid-column:1/-1;">No enrolled faces yet. Use Enroll Face ID above or complete a visitor check-in at the kiosk!</div>`;
+        return;
+      }
+      list.innerHTML = faces.map((f) => `
+        <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; gap:12px; align-items:center;">
+            ${f.photo_data ? `<img class="snap-thumb" src="${f.photo_data}" alt="${esc(f.label)}" />` : `<div class="snap-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:0.75rem;">No Photo</div>`}
+            <div style="min-width:0; flex:1;">
+              <div class="card-title" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(f.label)}</div>
+              <span class="badge ${f.role === "resident" ? "approved" : "awaiting_approval"}" style="margin-top:4px; display:inline-block;">${esc(f.role.toUpperCase())}</span>
+              <div class="meta-line" style="font-size:0.75rem; margin-top:4px;">${new Date(f.created_at).toLocaleDateString()}</div>
+            </div>
+          </div>
+          <div class="card-actions" style="margin-top:auto;">
+            <button class="btn btn-danger btn-sm" onclick="deleteFace(${f.id}, '${esc(f.label)}')">Delete Face</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    window.deleteFace = async function(id, label) {
+      if (!confirm(`Remove Face ID for "${label}"?`)) return;
+      await fetch(`/api/faces/${id}`, { method: "DELETE" });
+      await loadFaces();
+    };
+
+    document.getElementById("refreshFacesBtn").addEventListener("click", loadFaces);
 
     window.setGateStatus = async function(id, gate_status) {
       await fetch(`/api/logs/${id}/gate`, {

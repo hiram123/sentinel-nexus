@@ -11,6 +11,7 @@
   <link rel="icon" href="/icon.svg?v=2" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.png?v=2" />
   <title>Sentinel Nexus — AI Gate Check-In</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
   <style>
     :root {
       --bg: #020712;
@@ -498,6 +499,61 @@
     }
     .err-banner.show { display: block; }
 
+    /* Compact futuristic Face Scan Strip */
+    .face-strip {
+      display: none;
+      width: 100%;
+      max-width: 390px;
+      padding: 8px 14px;
+      border-radius: 16px;
+      border: 1.5px solid rgba(56, 189, 248, 0.7);
+      background: rgba(5, 18, 38, 0.88);
+      align-items: center;
+      gap: 12px;
+      overflow: hidden;
+    }
+    .face-strip.show { display: flex; }
+    .face-strip.verified { border-color: #22c55e; box-shadow: 0 0 16px rgba(34, 197, 94, 0.35); }
+    .face-strip.alert { border-color: #f59e0b; box-shadow: 0 0 16px rgba(245, 158, 11, 0.38); }
+    .face-thumb-wrap {
+      position: relative;
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      overflow: hidden;
+      border: 2px solid #38e8ff;
+      background: #020814;
+      flex-shrink: 0;
+    }
+    .face-strip.verified .face-thumb-wrap { border-color: #22c55e; }
+    .face-strip.alert .face-thumb-wrap { border-color: #f59e0b; }
+    .face-thumb-wrap video,
+    .face-thumb-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    .face-meta { flex: 1; min-width: 0; }
+    .face-title {
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: #38e8ff;
+      text-transform: uppercase;
+    }
+    .face-strip.verified .face-title { color: #4ade80; }
+    .face-strip.alert .face-title { color: #fbbf24; }
+    .face-sub {
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: #f1f5f9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+
     /* Footer brand lockup */
     .footer-brand {
       margin-top: 8px;
@@ -650,6 +706,18 @@
         </svg>
       </div>
 
+      <!-- FACE RECOGNITION CAPTURE STRIP -->
+      <div class="face-strip" id="faceStrip">
+        <div class="face-thumb-wrap">
+          <video id="faceVideo" autoplay playsinline muted style="display:none"></video>
+          <img id="faceSnapImg" alt="Visitor snapshot" style="display:none" />
+        </div>
+        <div class="face-meta">
+          <div class="face-title" id="faceTitle">FACE ID</div>
+          <div class="face-sub" id="faceSub">Scanning face...</div>
+        </div>
+      </div>
+
       <!-- VISITOR / RESIDENT CARDS -->
       <div class="info-stack">
         <div class="info-row" id="rowVisitor">
@@ -763,6 +831,12 @@
         sendError: "Problem alerting the resident. Please wait for security.",
         approvedSpeak: (v) => `Access approved for ${v}. Opening the gate now. Welcome!`,
         approvedMsg: (v) => `Access APPROVED for ${v}. Opening gate!`,
+        faceScanning: "Scanning face...",
+        faceCaptured: "Face captured for verification",
+        faceWelcomeResident: (name) => `Welcome back, ${name}. Face verified. Opening the gate now!`,
+        faceVerifiedResident: (name, pct) => `Resident verified: ${name} (${pct}%)`,
+        faceRecognizedVisitor: (name, pct) => `Returning visitor: ${name} (${pct}%)`,
+        faceMismatchTitle: "FACE ALERT",
         deniedSpeak: "Entry denied. Please contact the resident or security.",
         deniedMsg: "Entry DENIED by resident.",
         walkingWord: "WALKING",
@@ -799,6 +873,12 @@
         sendError: "Hubo un problema alertando al residente. Espere a seguridad.",
         approvedSpeak: (v) => `Acceso aprobado para ${v}. Abriendo el portón ahora. ¡Bienvenido!`,
         approvedMsg: (v) => `¡Acceso APROBADO para ${v}! Abriendo portón.`,
+        faceScanning: "Escaneando rostro...",
+        faceCaptured: "Rostro capturado para verificación",
+        faceWelcomeResident: (name) => `Bienvenido de vuelta, ${name}. Rostro verificado. Abriendo el portón ahora.`,
+        faceVerifiedResident: (name, pct) => `Residente verificado: ${name} (${pct}%)`,
+        faceRecognizedVisitor: (name, pct) => `Visitante reconocido: ${name} (${pct}%)`,
+        faceMismatchTitle: "ALERTA DE ROSTRO",
         deniedSpeak: "Acceso denegado. Comuníquese con el residente o seguridad.",
         deniedMsg: "Acceso DENEGADO por el residente.",
         walkingWord: "CAMINANDO",
@@ -1194,11 +1274,172 @@
       return null;
     }
 
+    let activeCamStream = null;
+    let faceModelsPromise = null;
+    const FACE_MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model";
+
+    function ensureFaceModels() {
+      if (faceModelsPromise) return faceModelsPromise;
+      faceModelsPromise = (async () => {
+        for (let i = 0; i < 20 && !window.faceapi; i++) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        if (!window.faceapi) return false;
+        await Promise.all([
+          window.faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_URL),
+          window.faceapi.nets.faceLandmark68TinyNet.loadFromUri(FACE_MODEL_URL),
+          window.faceapi.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_URL),
+        ]);
+        return true;
+      })().catch(() => {
+        faceModelsPromise = null;
+        return false;
+      });
+      return faceModelsPromise;
+    }
+    // Pre-warm neural face models silently in the background
+    setTimeout(() => { ensureFaceModels(); }, 600);
+
+    function stopCameraStream() {
+      if (activeCamStream) {
+        try { activeCamStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        activeCamStream = null;
+      }
+      const vid = document.getElementById("faceVideo");
+      if (vid) { vid.srcObject = null; vid.style.display = "none"; }
+    }
+
+    function setFaceStrip(mode, title, sub, photoUrl = "") {
+      const strip = document.getElementById("faceStrip");
+      const img = document.getElementById("faceSnapImg");
+      const vid = document.getElementById("faceVideo");
+      if (!mode) {
+        strip.className = "face-strip";
+        img.style.display = "none";
+        vid.style.display = "none";
+        return;
+      }
+      strip.className = "face-strip show" + (mode === "verified" ? " verified" : mode === "alert" ? " alert" : "");
+      document.getElementById("faceTitle").textContent = title;
+      document.getElementById("faceSub").textContent = sub;
+      if (photoUrl) {
+        vid.style.display = "none";
+        img.src = photoUrl;
+        img.style.display = "block";
+      }
+    }
+
+    async function captureAndScanFace(myRun) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return { photoData: "", descriptor: null, identify: null };
+      }
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 } },
+        });
+      } catch (_) {
+        // Fallback to audio-only if visitor denies camera or no camera exists
+        try {
+          const aud = await navigator.mediaDevices.getUserMedia({ audio: true });
+          aud.getTracks().forEach((t) => t.stop());
+        } catch (micErr) {
+          throw micErr;
+        }
+        return { photoData: "", descriptor: null, identify: null };
+      }
+
+      // Immediately release microphone track so SpeechRecognition is never locked
+      stream.getAudioTracks().forEach((t) => t.stop());
+      activeCamStream = stream;
+
+      const vid = document.getElementById("faceVideo");
+      const img = document.getElementById("faceSnapImg");
+      img.style.display = "none";
+      vid.srcObject = stream;
+      vid.style.display = "block";
+      setFaceStrip("scanning", "FACE ID", S().faceScanning);
+
+      try {
+        await vid.play();
+        await new Promise((r) => setTimeout(r, 450));
+        if (!kioskActive || myRun !== kioskRunId) { stopCameraStream(); return { photoData: "", descriptor: null, identify: null }; }
+
+        const modelsReady = await Promise.race([
+          ensureFaceModels(),
+          new Promise((r) => setTimeout(() => r(false), 3500)),
+        ]);
+
+        const snap = document.createElement("canvas");
+        const vw = vid.videoWidth || 320;
+        const vh = vid.videoHeight || 240;
+        const targetW = 280;
+        const targetH = Math.max(160, Math.round((vh / vw) * targetW));
+        snap.width = targetW;
+        snap.height = targetH;
+        const sctx = snap.getContext("2d");
+
+        let descriptor = null;
+        let photoData = "";
+        const attempts = modelsReady ? 3 : 1;
+        for (let i = 0; i < attempts; i++) {
+          if (!kioskActive || myRun !== kioskRunId) break;
+          sctx.drawImage(vid, 0, 0, targetW, targetH);
+          photoData = snap.toDataURL("image/jpeg", 0.72);
+          if (modelsReady && window.faceapi) {
+            try {
+              const det = await window.faceapi
+                .detectSingleFace(snap, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 }))
+                .withFaceLandmarks(true)
+                .withFaceDescriptor();
+              if (det && det.descriptor) {
+                descriptor = Array.from(det.descriptor);
+                break;
+              }
+            } catch (_) {}
+          }
+          if (i < attempts - 1) await new Promise((r) => setTimeout(r, 260));
+        }
+
+        stopCameraStream();
+        if (!kioskActive || myRun !== kioskRunId) return { photoData: "", descriptor: null, identify: null };
+
+        let identify = null;
+        if (descriptor) {
+          try {
+            const idRes = await fetch("/api/kiosk/face-identify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ descriptor, photo_data: photoData, auto_open_resident: true }),
+            });
+            if (idRes.ok) identify = await idRes.json();
+          } catch (_) {}
+        }
+
+        if (identify && identify.matched && identify.profile) {
+          if (identify.profile.role === "resident") {
+            setFaceStrip("verified", "FACE ID VERIFIED", S().faceVerifiedResident(identify.profile.label, identify.confidence), photoData);
+          } else {
+            setFaceStrip("verified", "FACE ID", S().faceRecognizedVisitor(identify.profile.label, identify.confidence), photoData);
+          }
+        } else if (photoData) {
+          setFaceStrip("scanning", "FACE ID", S().faceCaptured, photoData);
+        }
+
+        return { photoData, descriptor, identify };
+      } catch (_) {
+        stopCameraStream();
+        return { photoData: "", descriptor: null, identify: null };
+      }
+    }
+
     function stopKiosk(resetText = true) {
       kioskRunId += 1;
       kioskActive = false;
       kioskPendingLogId = null;
       stopActiveAudio();
+      stopCameraStream();
       if (activeRecognition) {
         try { activeRecognition.abort(); } catch (_) {}
         activeRecognition = null;
@@ -1206,6 +1447,7 @@
       document.getElementById("startBtn").classList.remove("active");
       document.getElementById("startBtnLabel").textContent = S().start;
       if (resetText) {
+        setFaceStrip(null);
         setVisual("idle", S().ready, S().standby);
         document.getElementById("kioskPrompt").innerHTML = S().introHtml;
       }
@@ -1215,6 +1457,7 @@
       stopKiosk(false);
       const myRun = ++kioskRunId;
       showError("");
+      setFaceStrip(null);
       setField("kVisitor", "rowVisitor", "—");
       setField("kResident", "rowResident", "—");
       kioskActive = true;
@@ -1230,11 +1473,23 @@
           throw new Error("Speech recognition isn't supported in this browser. Use Chrome on Android/Mac or Safari on iPhone.");
         }
         ensureAudioCtx();
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          stream.getTracks().forEach((t) => t.stop());
-        }
+        const faceScan = await captureAndScanFace(myRun);
         if (!kioskActive || myRun !== kioskRunId) return;
+
+        // Enrolled resident recognized -> gate already opened automatically!
+        if (faceScan.identify && faceScan.identify.gate_opened && faceScan.identify.profile) {
+          const rLabel = faceScan.identify.profile.label;
+          setField("kVisitor", "rowVisitor", rLabel);
+          setField("kResident", "rowResident", "Resident Face ID");
+          kioskActive = false;
+          document.getElementById("startBtn").classList.remove("active");
+          document.getElementById("startBtnLabel").textContent = S().start;
+          playChime("approved");
+          setVisual("approved", S().approvedLbl, S().approvedMsg(rLabel));
+          await speakText(S().faceWelcomeResident(rLabel));
+          setVisual("approved", S().approvedLbl, S().approvedMsg(rLabel));
+          return;
+        }
 
         const visitor = await askAndConfirm(S().askName, "kVisitor", "rowVisitor");
         if (!kioskActive || myRun !== kioskRunId) return;
@@ -1279,11 +1534,16 @@
             resident_id: matched.id,
             visitor_name: visitor,
             notes: "",
+            photo_data: faceScan.photoData || "",
+            face_descriptor: faceScan.descriptor || null,
           }),
         });
         const alertData = await alertRes.json();
         if (myRun !== kioskRunId) return;
         if (alertRes.ok && alertData.ok) {
+          if (alertData.face_status === "name_mismatch") {
+            setFaceStrip("alert", S().faceMismatchTitle, alertData.face_detail || "Face mismatch detected", faceScan.photoData);
+          }
           kioskPendingLogId = alertData.log_id;
           setVisual("awaiting", S().awaiting, S().awaitingMsg(resName));
           document.getElementById("kioskPrompt").textContent = S().awaitingMsg(resName);

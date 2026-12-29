@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 import os
 import re
 import sqlite3
@@ -186,11 +188,42 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
                 last_seen TEXT NOT NULL
             )
             """,
+            f"""
+            CREATE TABLE IF NOT EXISTS face_profiles (
+                id {id_col},
+                label TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'visitor',
+                resident_id INTEGER REFERENCES residents(id) ON DELETE SET NULL,
+                descriptor_json TEXT NOT NULL,
+                photo_data TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """,
         ]
         for stmt in statements:
             cur = db.execute(stmt)
             if db.is_pg:
                 cur.close()
+
+        # Safe column migrations for existing visitor_logs tables (Postgres + SQLite)
+        extra_cols = (
+            ("photo_data", "TEXT NOT NULL DEFAULT ''"),
+            ("face_status", "TEXT NOT NULL DEFAULT ''"),
+            ("face_detail", "TEXT NOT NULL DEFAULT ''"),
+        )
+        if db.is_pg:
+            for col_name, col_def in extra_cols:
+                cur = db.execute(
+                    f"ALTER TABLE visitor_logs ADD COLUMN IF NOT EXISTS {col_name} {col_def}"
+                )
+                cur.close()
+        else:
+            existing_cols = {
+                row["name"] for row in db.fetchall("PRAGMA table_info(visitor_logs)")
+            }
+            for col_name, col_def in extra_cols:
+                if col_name not in existing_cols:
+                    db.execute(f"ALTER TABLE visitor_logs ADD COLUMN {col_name} {col_def}")
         db.commit()
 
         count = db.fetchval("SELECT COUNT(*) FROM residents") or 0
@@ -356,6 +389,9 @@ def create_visitor_log(data: dict[str, Any], db_path: Path | None = None) -> dic
                 "meta_message_id",
                 "error_detail",
                 "notes",
+                "photo_data",
+                "face_status",
+                "face_detail",
                 "created_at",
             ],
             (
@@ -370,6 +406,9 @@ def create_visitor_log(data: dict[str, Any], db_path: Path | None = None) -> dic
                 data.get("meta_message_id", ""),
                 data.get("error_detail", ""),
                 data.get("notes", ""),
+                data.get("photo_data", ""),
+                data.get("face_status", ""),
+                data.get("face_detail", ""),
                 now,
             ),
         )
@@ -547,3 +586,145 @@ def get_wifi_relay_heartbeat(
         }
     except Exception:
         return {"online": False, "last_seen": row["last_seen"], "device_id": row.get("device_id", "")}
+
+
+# ===================== FACIAL RECOGNITION PROFILES =====================
+
+def _normalize_descriptor(raw: Any) -> list[float]:
+    if not isinstance(raw, list) or len(raw) < 32 or len(raw) > 512:
+        raise ValueError("Face descriptor must be a numeric vector (e.g. 128 floats).")
+    vec = [float(x) for x in raw]
+    if not all(math.isfinite(x) for x in vec):
+        raise ValueError("Face descriptor contains invalid numbers.")
+    return vec
+
+
+def _euclidean_distance(a: list[float], b: list[float]) -> float:
+    if len(a) != len(b):
+        return 99.0
+    return math.sqrt(sum((x - y) * (x - y) for x, y in zip(a, b)))
+
+
+def _sanitize_photo_data(raw: str | None) -> str:
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    if not val.startswith("data:image/") or len(val) > 220_000:
+        return ""
+    return val
+
+
+def create_face_profile(
+    label: str,
+    descriptor: list[float],
+    role: str = "visitor",
+    resident_id: int | None = None,
+    photo_data: str = "",
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    clean_label = (label or "").strip()
+    if not clean_label:
+        raise ValueError("Person name/label is required.")
+    clean_role = role if role in {"resident", "visitor"} else "visitor"
+    vec = _normalize_descriptor(descriptor)
+    clean_photo = _sanitize_photo_data(photo_data)
+    now = _utc_now()
+    with get_connection(db_path) as db:
+        row = db.insert_and_fetch(
+            "face_profiles",
+            ["label", "role", "resident_id", "descriptor_json", "photo_data", "created_at"],
+            (clean_label, clean_role, resident_id, json.dumps(vec), clean_photo, now),
+        )
+    row.pop("descriptor_json", None)
+    return row
+
+
+def list_face_profiles(
+    include_descriptors: bool = False, db_path: Path | None = None
+) -> list[dict[str, Any]]:
+    with get_connection(db_path) as db:
+        rows = db.fetchall("SELECT * FROM face_profiles ORDER BY role ASC, id DESC")
+    if not include_descriptors:
+        for r in rows:
+            r.pop("descriptor_json", None)
+    return rows
+
+
+def delete_face_profile(profile_id: int, db_path: Path | None = None) -> bool:
+    with get_connection(db_path) as db:
+        cur = db.execute("DELETE FROM face_profiles WHERE id = ?", (profile_id,))
+        deleted = cur.rowcount > 0
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return deleted
+
+
+def match_face_descriptor(
+    descriptor: list[float],
+    claimed_name: str = "",
+    threshold: float = 0.52,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Compare a 128-D face embedding against all saved faces in Postgres/SQLite.
+
+    Also checks whether `claimed_name` already exists in the face database with a
+    DIFFERENT face (catching the 'two different Pedros' scenario!).
+    """
+    vec = _normalize_descriptor(descriptor)
+    profiles = list_face_profiles(include_descriptors=True, db_path=db_path)
+
+    best_profile: dict[str, Any] | None = None
+    best_dist = 99.0
+
+    claim_norm = (claimed_name or "").strip().lower()
+    same_name_profiles: list[tuple[float, dict[str, Any]]] = []
+
+    for prof in profiles:
+        try:
+            saved_vec = json.loads(prof.get("descriptor_json") or "[]")
+        except Exception:
+            continue
+        dist = _euclidean_distance(vec, saved_vec)
+        if dist < best_dist:
+            best_dist = dist
+            best_profile = prof
+
+        if claim_norm:
+            prof_name = (prof.get("label") or "").strip().lower()
+            if prof_name and (
+                prof_name == claim_norm
+                or claim_norm in prof_name.split()
+                or prof_name in claim_norm.split()
+            ):
+                same_name_profiles.append((dist, prof))
+
+    matched = best_profile is not None and best_dist <= threshold
+    confidence = max(0, min(99, round((1.0 - best_dist / 1.15) * 100))) if best_profile else 0
+
+    # Detect if someone claims a name already on file, yet NONE of the stored faces for that name match!
+    name_mismatch = False
+    mismatch_label = ""
+    if same_name_profiles and not any(d <= threshold for d, _ in same_name_profiles):
+        name_mismatch = True
+        mismatch_label = same_name_profiles[0][1].get("label", "")
+
+    clean_best = None
+    if matched and best_profile:
+        clean_best = {
+            "id": best_profile["id"],
+            "label": best_profile["label"],
+            "role": best_profile["role"],
+            "resident_id": best_profile.get("resident_id"),
+        }
+
+    return {
+        "matched": matched,
+        "profile": clean_best,
+        "distance": round(best_dist, 4) if best_profile else None,
+        "confidence": confidence,
+        "name_mismatch": name_mismatch,
+        "mismatch_label": mismatch_label,
+        "total_profiles": len(profiles),
+    }
+

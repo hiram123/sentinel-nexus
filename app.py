@@ -400,6 +400,12 @@ class SentinelHandler(BaseHTTPRequestHandler):
             self._send_json({"logs": db.list_visitor_logs(limit=100)})
             return
 
+        if path == "/api/faces":
+            if not self._require_auth():
+                return
+            self._send_json({"faces": db.list_face_profiles(include_descriptors=False)})
+            return
+
         if path == "/api/voices":
             self._send_json(
                 {
@@ -548,10 +554,66 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 self._send_json({"matched": None})
             return
 
+        if path == "/api/kiosk/face-identify":
+            descriptor = body.get("descriptor")
+            photo_data = db._sanitize_photo_data(body.get("photo_data"))
+            auto_open = bool(body.get("auto_open_resident", True))
+            if not descriptor:
+                self._send_json({"matched": False, "error": "Missing face descriptor."}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                res = db.match_face_descriptor(descriptor)
+            except ValueError as exc:
+                self._send_json({"matched": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+
+            gate_opened = False
+            log_id = None
+            prof = res.get("profile")
+            if res.get("matched") and prof and prof.get("role") == "resident" and auto_open:
+                resident = db.get_resident(int(prof["resident_id"])) if prof.get("resident_id") else None
+                res_label = prof["label"]
+                apt = resident.get("apartment", "") if resident else ""
+                phone = resident.get("phone", "") if resident else ""
+                log_entry = db.create_visitor_log(
+                    {
+                        "visitor_name": res_label,
+                        "resident_id": resident["id"] if resident else None,
+                        "resident_name": res_label,
+                        "apartment": apt,
+                        "recipient_phone": phone,
+                        "message_mode": "face_id",
+                        "delivery_status": "sent",
+                        "gate_status": "approved",
+                        "notes": f"Face ID auto-entry ({res['confidence']}% match)",
+                        "photo_data": photo_data,
+                        "face_status": "verified_resident",
+                        "face_detail": f"Resident Face ID ({res['confidence']}%)",
+                    }
+                )
+                log_id = log_entry["id"]
+                dispatch_gate_open(source=f"face-id:{log_id}")
+                gate_opened = True
+                print(f"[FACE ID] Auto-opened gate for resident '{res_label}' ({res['confidence']}%)")
+
+            self._send_json(
+                {
+                    "matched": bool(res.get("matched")),
+                    "profile": prof,
+                    "confidence": res.get("confidence", 0),
+                    "distance": res.get("distance"),
+                    "gate_opened": gate_opened,
+                    "log_id": log_id,
+                }
+            )
+            return
+
         if path == "/api/kiosk/checkin":
             visitor_name = (body.get("visitor_name") or "").strip()
             resident_id = body.get("resident_id")
             notes = (body.get("notes") or "").strip()[:120]
+            photo_data = db._sanitize_photo_data(body.get("photo_data"))
+            face_descriptor = body.get("face_descriptor")
             if not visitor_name or resident_id is None:
                 self._send_json(
                     {"error": "Visitor name and matched resident are required."},
@@ -567,6 +629,51 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "Resident not found."}, HTTPStatus.NOT_FOUND)
                 return
 
+            face_status = "no_camera"
+            face_detail = ""
+            face_note = ""
+            if isinstance(face_descriptor, list) and len(face_descriptor) >= 32:
+                try:
+                    match_res = db.match_face_descriptor(face_descriptor, claimed_name=visitor_name)
+                    prof = match_res.get("profile")
+                    if match_res.get("name_mismatch"):
+                        mismatch_lbl = match_res.get("mismatch_label") or visitor_name
+                        face_status = "name_mismatch"
+                        if prof:
+                            face_detail = (
+                                f"ALERT: Face matches '{prof['label']}' ({match_res['confidence']}%), "
+                                f"NOT saved '{mismatch_lbl}'"
+                            )
+                            face_note = (
+                                f"FACE ALERT: Different face than saved '{mismatch_lbl}' "
+                                f"(looks like '{prof['label']}')"
+                            )
+                        else:
+                            face_detail = f"ALERT: Different face than saved '{mismatch_lbl}'"
+                            face_note = f"FACE ALERT: Different face than previous '{mismatch_lbl}' on file!"
+                    elif match_res.get("matched") and prof:
+                        face_status = (
+                            "verified_resident" if prof.get("role") == "resident" else "returning_visitor"
+                        )
+                        face_detail = f"Verified face: {prof['label']} ({match_res['confidence']}%)"
+                        face_note = f"Face ID: Verified {prof['label']} ({match_res['confidence']}%)"
+                    else:
+                        face_status = "new_visitor"
+                        face_detail = "New face enrolled in database"
+                        face_note = "Face ID: First-time visitor (snapshot saved)"
+                        db.create_face_profile(
+                            label=visitor_name,
+                            descriptor=face_descriptor,
+                            role="visitor",
+                            photo_data=photo_data,
+                        )
+                except Exception as exc:
+                    print(f"[FACE ID] Check-in face match skipped: {exc}")
+            elif photo_data:
+                face_status = "photo_only"
+                face_detail = "Snapshot captured (no face vector)"
+
+            combined_notes = " | ".join(p for p in (notes, face_note) if p)[:180]
             resident_name = f"{resident['first_name']} {resident['last_name']}".strip()
             apartment = resident.get("apartment", "")
             recipient_phone = resident["phone"]
@@ -581,7 +688,10 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     "message_mode": "buttons",
                     "delivery_status": "sending",
                     "gate_status": "awaiting_approval",
-                    "notes": notes,
+                    "notes": combined_notes,
+                    "photo_data": photo_data,
+                    "face_status": face_status,
+                    "face_detail": face_detail,
                 }
             )
             result = whatsapp.send_visitor_alert(
@@ -589,7 +699,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 visitor_name=visitor_name,
                 resident_name=resident_name,
                 apartment=apartment,
-                notes=notes,
+                notes=combined_notes,
                 mode="buttons",
                 log_id=pending_log["id"],
             )
@@ -605,10 +715,29 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 {
                     "ok": bool(result.get("ok")),
                     "log_id": log_entry["id"] if log_entry else pending_log["id"],
+                    "face_status": face_status,
+                    "face_detail": face_detail,
                     "error": "" if result.get("ok") else result.get("error", "Could not alert resident."),
                 },
                 status_code,
             )
+            return
+
+        if path == "/api/faces":
+            if not self._require_auth():
+                return
+            try:
+                res_id = body.get("resident_id")
+                profile = db.create_face_profile(
+                    label=body.get("label") or "",
+                    descriptor=body.get("descriptor"),
+                    role=body.get("role") or "resident",
+                    resident_id=int(res_id) if res_id not in (None, "") else None,
+                    photo_data=body.get("photo_data") or "",
+                )
+                self._send_json({"face": profile}, HTTPStatus.CREATED)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
 
         if path == "/api/residents":
@@ -755,6 +884,15 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
+        face_match = re.fullmatch(r"/api/faces/(\d+)", parsed.path)
+        if face_match:
+            deleted = db.delete_face_profile(int(face_match.group(1)))
+            if not deleted:
+                self._send_json({"error": "Face profile not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"deleted": True})
+            return
+
         match = re.fullmatch(r"/api/residents/(\d+)", parsed.path)
         if not match:
             self._send_json({"error": "Endpoint not found"}, HTTPStatus.NOT_FOUND)
