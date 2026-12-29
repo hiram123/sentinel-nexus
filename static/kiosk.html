@@ -774,12 +774,6 @@
         </svg>
       </div>
 
-      <!-- HANDS-FREE VOICE GREETING WAKE BUTTON -->
-      <button type="button" class="wake-pill" id="wakeToggleBtn" title="Say Hola / Buenas tardes / Hello to auto-start check-in">
-        <span id="wakeToggleText">Hands-Free Greeting ("Hello / Hola")</span>
-        <span class="wake-badge" id="wakeBadge">OFF</span>
-      </button>
-
       <!-- FACE RECOGNITION CAPTURE STRIP -->
       <div class="face-strip" id="faceStrip">
         <div class="face-thumb-wrap">
@@ -867,7 +861,7 @@
 
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     let kioskActive = false;
-    let wakeEnabled = false;
+    let wakeEnabled = true;
     let kioskRunId = 0;
     let activeRecognition = null;
     let kioskPendingLogId = null;
@@ -1008,6 +1002,7 @@
     langSelect.addEventListener("change", () => {
       localStorage.setItem("sentinel_kiosk_lang", langSelect.value);
       applyLanguageUI();
+      prefetchKioskPrompts();
     });
     applyLanguageUI();
 
@@ -1219,37 +1214,81 @@
       });
     }
 
-    async function speakNeural(text, seq) {
-      const controller = new AbortController();
-      activeTtsAbort = controller;
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const ttsBlobCache = new Map();
+
+    async function fetchTtsBlob(text, voice, signal) {
+      const key = `${voice}|${text}`;
+      if (ttsBlobCache.has(key)) return ttsBlobCache.get(key);
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, voice: S().voiceId, rate: "+12%" }),
-        signal: controller.signal,
+        body: JSON.stringify({ text, voice, rate: "+16%", volume: "+35%" }),
+        signal,
       });
-      if (activeTtsAbort === controller) activeTtsAbort = null;
-      if (seq !== speakSeq) return;
       if (!res.ok) throw new Error("TTS failed");
       const blob = await res.blob();
+      if (ttsBlobCache.size > 48) {
+        const firstKey = ttsBlobCache.keys().next().value;
+        ttsBlobCache.delete(firstKey);
+      }
+      ttsBlobCache.set(key, blob);
+      return blob;
+    }
+
+    function prefetchKioskPrompts() {
+      const s = S();
+      const phrases = [
+        s.faceLookPrompt,
+        s.askName,
+        s.didntCatch,
+        s.retryNameSpell,
+        s.retryResident,
+        s.faceCenterReminder,
+      ];
+      phrases.forEach((p, idx) => {
+        if (!p) return;
+        setTimeout(() => {
+          fetchTtsBlob(p, s.voiceId).catch(() => {});
+        }, idx * 140);
+      });
+    }
+    setTimeout(prefetchKioskPrompts, 350);
+
+    async function speakNeural(text, seq) {
+      const controller = new AbortController();
+      activeTtsAbort = controller;
+      const blob = await fetchTtsBlob(text, S().voiceId, controller.signal);
+      if (activeTtsAbort === controller) activeTtsAbort = null;
       if (seq !== speakSeq) return;
       const url = URL.createObjectURL(blob);
       return new Promise((resolve, reject) => {
         if (seq !== speakSeq) { URL.revokeObjectURL(url); resolve(); return; }
         const audio = new Audio(url);
+        audio.volume = 1.0;
+        audio.playsInline = true;
         activeAudioEl = audio;
-        try {
-          const ctx = ensureAudioCtx();
-          if (ctx) {
-            const src = ctx.createMediaElementSource(audio);
-            const node = ctx.createAnalyser();
-            node.fftSize = 128;
-            node.smoothingTimeConstant = 0.78;
-            src.connect(node);
-            node.connect(ctx.destination);
-            analyser = node;
-          }
-        } catch (_) {}
+        // On iOS Safari, skip createMediaElementSource so Safari never silences/dims speaker playback after mic use
+        if (!isIOS) {
+          try {
+            const ctx = ensureAudioCtx();
+            if (ctx) {
+              const src = ctx.createMediaElementSource(audio);
+              const gain = ctx.createGain();
+              gain.gain.value = 1.65;
+              const comp = ctx.createDynamicsCompressor();
+              const node = ctx.createAnalyser();
+              node.fftSize = 128;
+              node.smoothingTimeConstant = 0.78;
+              src.connect(gain);
+              gain.connect(comp);
+              comp.connect(node);
+              node.connect(ctx.destination);
+              analyser = node;
+            }
+          } catch (_) {}
+        }
         let settled = false;
         const cleanup = () => {
           URL.revokeObjectURL(url);
@@ -1351,7 +1390,7 @@
           };
           rec.onend = () => { if (!finished) { finished = true; resolve(""); } };
           rec.start();
-        }, 120);
+        }, 50);
       });
     }
 
@@ -1588,11 +1627,6 @@
     }
 
     function updateWakeUI() {
-      const btn = document.getElementById("wakeToggleBtn");
-      const badge = document.getElementById("wakeBadge");
-      if (!btn || !badge) return;
-      btn.classList.toggle("armed", wakeEnabled);
-      badge.textContent = wakeEnabled ? "ON" : "OFF";
       if (!kioskActive && !kioskPendingLogId) {
         document.getElementById("statusMsg").textContent = wakeEnabled ? S().wakeArmedMsg : S().standby;
       }
@@ -1628,46 +1662,28 @@
         };
         rec.onerror = (ev) => {
           if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-            wakeEnabled = false;
+            // Browser requires one initial user tap before opening background mic; wait silently until first tap
             stopWakeListener();
-            updateWakeUI();
-            showError("Microphone blocked—allow mic access to use Hands-Free Greeting.");
           }
         };
         rec.onend = () => {
           if (wakeRecognition === rec) wakeRecognition = null;
           if (wakeEnabled && !kioskActive && !kioskPendingLogId) {
-            wakeRestartTimer = setTimeout(startWakeListener, 550);
+            wakeRestartTimer = setTimeout(startWakeListener, 700);
           }
         };
         rec.start();
       } catch (_) {}
     }
 
-    document.getElementById("wakeToggleBtn").addEventListener("click", async () => {
-      showError("");
-      if (wakeEnabled) {
-        wakeEnabled = false;
-        stopWakeListener();
-        updateWakeUI();
-        return;
-      }
-      if (!window.isSecureContext || !SpeechRec) {
-        showError("Hands-Free Greeting requires HTTPS and Chrome/Safari speech support.");
-        return;
-      }
+    // Always-on hands-free greeting: arm immediately on load, and also re-arm on first tap if browser waited for a gesture
+    setTimeout(() => { updateWakeUI(); startWakeListener(); }, 600);
+    document.addEventListener("pointerdown", () => {
       ensureAudioCtx();
-      try {
-        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-        s.getTracks().forEach((t) => t.stop());
-      } catch (_) {
-        showError("Microphone permission is required for Hands-Free Greeting.");
-        return;
+      if (wakeEnabled && !wakeRecognition && !kioskActive && !kioskPendingLogId) {
+        startWakeListener();
       }
-      wakeEnabled = true;
-      updateWakeUI();
-      if (!kioskActive && !kioskPendingLogId) startWakeListener();
-    });
+    }, { passive: true });
 
     async function captureAndScanFace(myRun) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {

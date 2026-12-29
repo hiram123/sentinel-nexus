@@ -34,15 +34,17 @@ NEURAL_VOICES: list[dict[str, str]] = [
 DEFAULT_VOICE_ID = "en-GB-RyanNeural"
 VALID_VOICE_IDS = {v["id"] for v in NEURAL_VOICES}
 
-# Small LRU cache so repeated gate prompts play instantaneously
-_AUDIO_CACHE: OrderedDict[tuple[str, str, str], bytes] = OrderedDict()
-_MAX_CACHE = 64
+# LRU cache so repeated gate prompts play instantaneously
+_AUDIO_CACHE: OrderedDict[tuple[str, str, str, str], bytes] = OrderedDict()
+_MAX_CACHE = 256
 
 
-async def _synth_async(text: str, voice: str, rate: str = "+0%") -> bytes:
+async def _synth_async(
+    text: str, voice: str, rate: str = "+16%", volume: str = "+35%"
+) -> bytes:
     import edge_tts  # type: ignore
 
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
+    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate, volume=volume)
     chunks: list[bytes] = []
     async for chunk in communicate.stream():
         if chunk.get("type") == "audio":
@@ -50,7 +52,12 @@ async def _synth_async(text: str, voice: str, rate: str = "+0%") -> bytes:
     return b"".join(chunks)
 
 
-def synthesize_mp3(text: str, voice: str = DEFAULT_VOICE_ID, rate: str = "+0%") -> bytes:
+def synthesize_mp3(
+    text: str,
+    voice: str = DEFAULT_VOICE_ID,
+    rate: str = "+16%",
+    volume: str = "+35%",
+) -> bytes:
     clean_text = (text or "").strip()
     if not clean_text:
         raise ValueError("Text is required.")
@@ -58,12 +65,12 @@ def synthesize_mp3(text: str, voice: str = DEFAULT_VOICE_ID, rate: str = "+0%") 
         clean_text = clean_text[:500]
     chosen = voice if voice in VALID_VOICE_IDS else DEFAULT_VOICE_ID
 
-    key = (chosen, rate, clean_text)
+    key = (chosen, rate, volume, clean_text)
     if key in _AUDIO_CACHE:
         _AUDIO_CACHE.move_to_end(key)
         return _AUDIO_CACHE[key]
 
-    audio = asyncio.run(_synth_async(clean_text, chosen, rate))
+    audio = asyncio.run(_synth_async(clean_text, chosen, rate, volume))
     if not audio:
         raise RuntimeError("No audio returned from neural TTS service.")
 

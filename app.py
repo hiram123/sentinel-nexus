@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import db
+import notifier
 import relay
 import tts
 import whatsapp
@@ -25,6 +26,97 @@ import whatsapp
 STATIC_DIR = Path(__file__).with_name("static")
 DEFAULT_PORT = int(os.getenv("PORT", "8080"))
 DEFAULT_GATE_DEVICE_KEY = "sentinel_gate_key"
+
+
+def get_public_base_url(headers: Any = None) -> str:
+    env_url = os.getenv("PUBLIC_BASE_URL", "").strip()
+    if env_url:
+        return env_url.rstrip("/")
+    if headers is not None:
+        host = headers.get("X-Forwarded-Host") or headers.get("Host") or ""
+        proto = headers.get("X-Forwarded-Proto") or ("https" if "onrender.com" in host else "http")
+        if host:
+            return f"{proto}://{host}".rstrip("/")
+    return "https://sentinel-nexus-h4lw.onrender.com"
+
+
+def dispatch_resident_notifications(
+    resident: dict[str, Any],
+    visitor_name: str,
+    notes: str,
+    log_id: int,
+    photo_data: str = "",
+    base_url: str = "",
+    whatsapp_mode: str = "buttons",
+) -> dict[str, Any]:
+    """Send visitor gate alert across all enabled channels for a resident (whatsapp, sms, email)."""
+    channels = [
+        c.strip()
+        for c in db.normalize_notify_channels(resident.get("notify_channels", "whatsapp")).split(",")
+        if c.strip()
+    ]
+    resident_name = f"{resident['first_name']} {resident['last_name']}".strip()
+    apartment = resident.get("apartment", "")
+    phone = resident.get("phone", "")
+    email = resident.get("email", "")
+
+    results: dict[str, Any] = {}
+    succeeded: list[str] = []
+    errors: list[str] = []
+    first_msg_id = ""
+
+    for ch in channels:
+        if ch == "whatsapp":
+            res = whatsapp.send_visitor_alert(
+                recipient=phone,
+                visitor_name=visitor_name,
+                resident_name=resident_name,
+                apartment=apartment,
+                notes=notes,
+                mode=whatsapp_mode,
+                log_id=log_id,
+                photo_data=photo_data,
+            )
+        elif ch == "sms":
+            res = notifier.send_sms_alert(
+                recipient=phone,
+                visitor_name=visitor_name,
+                resident_name=resident_name,
+                apartment=apartment,
+                notes=notes,
+                log_id=log_id,
+                base_url=base_url,
+            )
+        elif ch == "email":
+            res = notifier.send_email_alert(
+                recipient_email=email,
+                visitor_name=visitor_name,
+                resident_name=resident_name,
+                apartment=apartment,
+                notes=notes,
+                log_id=log_id,
+                base_url=base_url,
+                photo_data=photo_data,
+            )
+        else:
+            continue
+
+        results[ch] = res
+        if res.get("ok"):
+            succeeded.append(ch)
+            if not first_msg_id and res.get("message_id"):
+                first_msg_id = str(res["message_id"])
+        else:
+            errors.append(f"{ch.upper()}: {res.get('error', 'Failed')}")
+
+    return {
+        "ok": len(succeeded) > 0,
+        "channels": channels,
+        "succeeded": succeeded,
+        "message_id": first_msg_id,
+        "error": "; ".join(errors),
+        "results": results,
+    }
 
 
 def get_admin_pin() -> str:
@@ -313,6 +405,53 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if path == "/visitor-qr-sign.svg":
             self._send_file(STATIC_DIR / "visitor-qr-sign.svg", "image/svg+xml")
             return
+
+        if path == "/gate-action":
+            qs = parse_qs(parsed.query)
+            raw_log = qs.get("log", [""])[0]
+            action = (qs.get("action", [""])[0] or "").strip().lower()
+            sig = qs.get("sig", [""])[0]
+            try:
+                log_id = int(raw_log)
+            except ValueError:
+                log_id = -1
+
+            if log_id <= 0 or action not in {"approve", "deny"} or not notifier.verify_gate_action(log_id, action, sig):
+                html = (
+                    "<html><body style='background:#030a18;color:#fca5a5;font-family:-apple-system,sans-serif;text-align:center;padding:60px 20px;'>"
+                    "<h2>Invalid or Expired Gate Link</h2><p>Please check Sentinel Nexus Admin.</p></body></html>"
+                ).encode("utf-8")
+                self.send_response(HTTPStatus.FORBIDDEN)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
+                return
+
+            new_status = "approved" if action == "approve" else "denied"
+            updated = db.update_gate_status(log_id, new_status)
+            if updated and new_status == "approved":
+                dispatch_gate_open(source=f"link:log-{log_id}")
+                print(f"[GATE LINK] Approved Log #{log_id} -> Dispatched gate open!")
+            visitor_lbl = updated["visitor_name"] if updated else f"Visitor #{log_id}"
+            color = "#22c55e" if new_status == "approved" else "#ef4444"
+            title = "GATE APPROVED — OPENING NOW" if new_status == "approved" else "ENTRY DENIED"
+            html = (
+                f"<html><head><meta name='viewport' content='width=device-width,initial-scale=1'/>"
+                f"<title>Sentinel Nexus — {title}</title></head>"
+                f"<body style='margin:0;min-height:100vh;background:#030a18;color:#f1f5f9;font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px;'>"
+                f"<div style='max-width:420px;width:100%;background:#071429;border:2px solid {color};border-radius:20px;padding:30px;text-align:center;box-shadow:0 0 32px rgba(0,212,255,0.2);'>"
+                f"<h1 style='color:{color};margin:0 0 10px;font-size:1.35rem;'>{title}</h1>"
+                f"<p style='font-size:1.05rem;margin:0 0 14px;'>Visitor: <strong>{visitor_lbl}</strong></p>"
+                f"<p style='color:#94a3b8;font-size:0.86rem;margin:0;'>Sentinel Nexus — AI Security Solutions</p>"
+                f"</div></body></html>"
+            ).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            self.wfile.write(html)
+            return
         if path == "/logo":
             for filename, mime in (
                 ("logo.png", "image/png"),
@@ -491,9 +630,10 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if path == "/api/tts":
             text = (body.get("text") or "").strip()
             voice = (body.get("voice") or tts.DEFAULT_VOICE_ID).strip()
-            rate = (body.get("rate") or "+0%").strip()
+            rate = (body.get("rate") or "+16%").strip()
+            volume = (body.get("volume") or "+35%").strip()
             try:
-                mp3 = tts.synthesize_mp3(text=text, voice=voice, rate=rate)
+                mp3 = tts.synthesize_mp3(text=text, voice=voice, rate=rate, volume=volume)
             except Exception as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
                 return
@@ -690,6 +830,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
             apartment = resident.get("apartment", "")
             recipient_phone = resident["phone"]
 
+            channels_str = db.normalize_notify_channels(resident.get("notify_channels", "whatsapp"))
             pending_log = db.create_visitor_log(
                 {
                     "visitor_name": visitor_name,
@@ -697,7 +838,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     "resident_name": resident_name,
                     "apartment": apartment,
                     "recipient_phone": recipient_phone,
-                    "message_mode": "buttons",
+                    "message_mode": channels_str,
                     "delivery_status": "sending",
                     "gate_status": "awaiting_approval",
                     "notes": combined_notes,
@@ -706,14 +847,14 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     "face_detail": face_detail,
                 }
             )
-            result = whatsapp.send_visitor_alert(
-                recipient=recipient_phone,
+            result = dispatch_resident_notifications(
+                resident=resident,
                 visitor_name=visitor_name,
-                resident_name=resident_name,
-                apartment=apartment,
                 notes=combined_notes,
-                mode="buttons",
                 log_id=pending_log["id"],
+                photo_data=photo_data,
+                base_url=get_public_base_url(self.headers),
+                whatsapp_mode="buttons",
             )
             log_entry = db.update_visitor_log_delivery(
                 log_id=pending_log["id"],
@@ -727,6 +868,8 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 {
                     "ok": bool(result.get("ok")),
                     "log_id": log_entry["id"] if log_entry else pending_log["id"],
+                    "channels": result.get("channels", []),
+                    "succeeded": result.get("succeeded", []),
                     "face_status": face_status,
                     "face_detail": face_detail,
                     "error": "" if result.get("ok") else result.get("error", "Could not alert resident."),

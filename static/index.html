@@ -915,12 +915,26 @@
         </div>
         <div class="form-grid">
           <div class="field">
-            <label for="resPhone">WhatsApp Phone (with country code) *</label>
-            <input type="tel" id="resPhone" placeholder="e.g. 17875551234" required />
+            <label for="resPhone">Phone (WhatsApp / SMS, with country code)</label>
+            <input type="tel" id="resPhone" placeholder="e.g. 17875551234" />
           </div>
           <div class="field">
-            <label for="resEmail">Email</label>
+            <label for="resEmail">Email Address</label>
             <input type="email" id="resEmail" placeholder="resident@example.com" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Gate Alert Channels (select one, two, or all three)</label>
+          <div style="display:flex; gap:14px; flex-wrap:wrap; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--bg);">
+            <label style="display:inline-flex; align-items:center; gap:6px; margin:0; text-transform:none; font-size:0.88rem; color:var(--text); cursor:pointer;">
+              <input type="checkbox" id="chWhatsapp" value="whatsapp" checked style="width:auto;" /> WhatsApp (with Photo)
+            </label>
+            <label style="display:inline-flex; align-items:center; gap:6px; margin:0; text-transform:none; font-size:0.88rem; color:var(--text); cursor:pointer;">
+              <input type="checkbox" id="chSms" value="sms" style="width:auto;" /> SMS (Text)
+            </label>
+            <label style="display:inline-flex; align-items:center; gap:6px; margin:0; text-transform:none; font-size:0.88rem; color:var(--text); cursor:pointer;">
+              <input type="checkbox" id="chEmail" value="email" style="width:auto;" /> Email (with Photo)
+            </label>
           </div>
         </div>
         <div class="field">
@@ -1112,8 +1126,9 @@
             </div>
             <div class="meta-line">
               ${r.address ? `<div><strong>Address:</strong> ${esc(r.address)}</div>` : ""}
-              <div><strong>WhatsApp:</strong> +${esc(r.phone)}</div>
+              ${r.phone ? `<div><strong>Phone:</strong> +${esc(r.phone)}</div>` : ""}
               ${r.email ? `<div><strong>Email:</strong> ${esc(r.email)}</div>` : ""}
+              <div><strong>Alerts via:</strong> ${esc((r.notify_channels || "whatsapp").toUpperCase().replace(/,/g, " + "))}</div>
               ${r.notes ? `<div><strong>Notes:</strong> ${esc(r.notes)}</div>` : ""}
             </div>
             <div class="card-actions">
@@ -1161,6 +1176,10 @@
       document.getElementById("resPhone").value = resident ? resident.phone : "";
       document.getElementById("resEmail").value = resident ? resident.email : "";
       document.getElementById("resNotes").value = resident ? resident.notes : "";
+      const chs = ((resident && resident.notify_channels) || "whatsapp").toLowerCase().split(",");
+      document.getElementById("chWhatsapp").checked = chs.includes("whatsapp");
+      document.getElementById("chSms").checked = chs.includes("sms");
+      document.getElementById("chEmail").checked = chs.includes("email");
       modal.classList.add("open");
       document.getElementById("resFirst").focus();
     }
@@ -1186,6 +1205,11 @@
     document.getElementById("residentForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const id = document.getElementById("resId").value;
+      const selectedChannels = [
+        document.getElementById("chWhatsapp").checked ? "whatsapp" : "",
+        document.getElementById("chSms").checked ? "sms" : "",
+        document.getElementById("chEmail").checked ? "email" : "",
+      ].filter(Boolean);
       const payload = {
         first_name: document.getElementById("resFirst").value,
         last_name: document.getElementById("resLast").value,
@@ -1194,6 +1218,7 @@
         phone: document.getElementById("resPhone").value,
         email: document.getElementById("resEmail").value,
         notes: document.getElementById("resNotes").value,
+        notify_channels: selectedChannels.length ? selectedChannels : ["whatsapp"],
       };
       const res = await fetch(id ? `/api/residents/${id}` : "/api/residents", {
         method: id ? "PUT" : "POST",

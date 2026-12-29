@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import ssl
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -185,6 +187,57 @@ def send_text_message(recipient: str, body: str) -> dict[str, Any]:
         return {"ok": False, "error": f"Connection error: {exc}"}
 
 
+def upload_media_data_url(photo_data: str) -> str:
+    """Upload a base64 data:image/jpeg URL to Meta Media API and return media_id (or '')."""
+    if not photo_data or not photo_data.startswith("data:image/") or "," not in photo_data:
+        return ""
+    cfg = get_meta_config()
+    if not cfg["phone_id"] or not cfg["token"]:
+        return ""
+    try:
+        header, b64 = photo_data.split(",", 1)
+        mime = "image/jpeg"
+        if "image/png" in header:
+            mime = "image/png"
+        elif "image/webp" in header:
+            mime = "image/webp"
+        ext = "png" if mime == "image/png" else ("webp" if mime == "image/webp" else "jpg")
+        img_bytes = base64.b64decode(b64)
+        if len(img_bytes) < 100 or len(img_bytes) > 4_000_000:
+            return ""
+
+        boundary = f"----SentinelBoundary{uuid.uuid4().hex}"
+        body = bytearray()
+        body.extend(f"--{boundary}\r\n".encode())
+        body.extend(b'Content-Disposition: form-data; name="messaging_product"\r\n\r\nwhatsapp\r\n')
+        body.extend(f"--{boundary}\r\n".encode())
+        body.extend(f'Content-Disposition: form-data; name="type"\r\n\r\n{mime}\r\n'.encode())
+        body.extend(f"--{boundary}\r\n".encode())
+        body.extend(
+            f'Content-Disposition: form-data; name="file"; filename="visitor.{ext}"\r\n'
+            f"Content-Type: {mime}\r\n\r\n".encode()
+        )
+        body.extend(img_bytes)
+        body.extend(f"\r\n--{boundary}--\r\n".encode())
+
+        url = f"https://graph.facebook.com/{cfg['api_version']}/{cfg['phone_id']}/media"
+        req = urllib.request.Request(
+            url,
+            data=bytes(body),
+            headers={
+                "Authorization": f"Bearer {cfg['token']}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=20, context=SSL_CONTEXT) as resp:
+            parsed = json.loads(resp.read().decode("utf-8"))
+            return str(parsed.get("id") or "")
+    except Exception as exc:
+        print(f"[WHATSAPP MEDIA] Photo upload skipped: {exc}")
+        return ""
+
+
 def send_visitor_alert(
     recipient: str,
     visitor_name: str,
@@ -195,6 +248,7 @@ def send_visitor_alert(
     template_name: str = "visitor_alert",
     language_code: str = "en_US",
     log_id: int | None = None,
+    photo_data: str = "",
 ) -> dict[str, Any]:
     cfg = get_meta_config()
     if not cfg["phone_id"] or not cfg["token"]:
@@ -220,6 +274,14 @@ def send_visitor_alert(
             lines.append(f"Note: {notes}")
         lines.append("\nTap below to approve or deny gate entry:")
         tag = str(log_id) if log_id is not None else "latest"
+
+        media_id = upload_media_data_url(photo_data) if photo_data else ""
+        header_obj: dict[str, Any] = (
+            {"type": "image", "image": {"id": media_id}}
+            if media_id
+            else {"type": "text", "text": "SENTINEL NEXUS GATE ALERT"}
+        )
+
         payload: dict[str, Any] = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
@@ -227,9 +289,9 @@ def send_visitor_alert(
             "type": "interactive",
             "interactive": {
                 "type": "button",
-                "header": {"type": "text", "text": "SENTINEL NEXUS GATE ALERT"},
+                "header": header_obj,
                 "body": {"text": "\n".join(lines)},
-                "footer": {"text": "AI Security Solutions"},
+                "footer": {"text": "Sentinel Nexus — AI Security Solutions"},
                 "action": {
                     "buttons": [
                         {

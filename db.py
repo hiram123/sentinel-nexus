@@ -19,6 +19,19 @@ def sanitize_phone(raw: str) -> str:
     return re.sub(r"\D", "", raw or "")
 
 
+def normalize_notify_channels(raw: Any) -> str:
+    """Normalize selected resident channels into comma-separated list (whatsapp,sms,email)."""
+    valid = ("whatsapp", "sms", "email")
+    if isinstance(raw, list):
+        items = [str(x).strip().lower() for x in raw]
+    elif isinstance(raw, str):
+        items = [x.strip().lower() for x in raw.split(",")]
+    else:
+        items = []
+    chosen = [c for c in valid if c in items]
+    return ",".join(chosen) if chosen else "whatsapp"
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -209,6 +222,9 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
 
         # Safe column migrations for existing tables (Postgres + SQLite)
         migrations = {
+            "residents": (
+                ("notify_channels", "TEXT NOT NULL DEFAULT 'whatsapp'"),
+            ),
             "visitor_logs": (
                 ("photo_data", "TEXT NOT NULL DEFAULT ''"),
                 ("face_status", "TEXT NOT NULL DEFAULT ''"),
@@ -304,11 +320,14 @@ def create_resident(data: dict[str, Any], db_path: Path | None = None) -> dict[s
     phone = sanitize_phone(data.get("phone") or "")
     email = (data.get("email") or "").strip()
     notes = (data.get("notes") or "").strip()
+    notify_channels = normalize_notify_channels(data.get("notify_channels", "whatsapp"))
 
     if not first_name:
         raise ValueError("First name is required.")
-    if len(phone) < 10:
-        raise ValueError("WhatsApp phone number must include country code and digits (e.g. 17875551234).")
+    if ("whatsapp" in notify_channels or "sms" in notify_channels) and len(phone) < 10:
+        raise ValueError("Phone number must include country code and digits (e.g. 17875551234) for WhatsApp/SMS.")
+    if "email" in notify_channels and "@" not in email:
+        raise ValueError("Valid email address is required when Email notifications are enabled.")
 
     now = _utc_now()
     with get_connection(db_path) as db:
@@ -322,10 +341,22 @@ def create_resident(data: dict[str, Any], db_path: Path | None = None) -> dict[s
                 "phone",
                 "email",
                 "notes",
+                "notify_channels",
                 "created_at",
                 "updated_at",
             ],
-            (first_name, last_name, address, apartment, phone, email, notes, now, now),
+            (
+                first_name,
+                last_name,
+                address,
+                apartment,
+                phone,
+                email,
+                notes,
+                notify_channels,
+                now,
+                now,
+            ),
         )
 
 
@@ -343,11 +374,16 @@ def update_resident(
     phone = sanitize_phone(data.get("phone", existing["phone"]) or "")
     email = (data.get("email", existing["email"]) or "").strip()
     notes = (data.get("notes", existing["notes"]) or "").strip()
+    notify_channels = normalize_notify_channels(
+        data.get("notify_channels", existing.get("notify_channels", "whatsapp"))
+    )
 
     if not first_name:
         raise ValueError("First name is required.")
-    if len(phone) < 10:
-        raise ValueError("WhatsApp phone number must include country code and digits (e.g. 17875551234).")
+    if ("whatsapp" in notify_channels or "sms" in notify_channels) and len(phone) < 10:
+        raise ValueError("Phone number must include country code and digits (e.g. 17875551234) for WhatsApp/SMS.")
+    if "email" in notify_channels and "@" not in email:
+        raise ValueError("Valid email address is required when Email notifications are enabled.")
 
     now = _utc_now()
     with get_connection(db_path) as db:
@@ -361,10 +397,22 @@ def update_resident(
                    phone = ?,
                    email = ?,
                    notes = ?,
+                   notify_channels = ?,
                    updated_at = ?
              WHERE id = ?
             """,
-            (first_name, last_name, address, apartment, phone, email, notes, now, resident_id),
+            (
+                first_name,
+                last_name,
+                address,
+                apartment,
+                phone,
+                email,
+                notes,
+                notify_channels,
+                now,
+                resident_id,
+            ),
         )
         if db.is_pg:
             cur.close()
