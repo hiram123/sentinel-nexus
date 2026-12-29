@@ -915,6 +915,7 @@
         approvedSpeak: (v) => `Access approved for ${v}. Opening the gate now. Welcome!`,
         approvedMsg: (v) => `Access APPROVED for ${v}. Opening gate!`,
         faceScanning: "Looking for human face...",
+        faceAllowPrompt: "Tap Allow Camera to begin...",
         faceCaptured: "Human face verified & captured",
         faceNotFoundTitle: "NO FACE DETECTED",
         faceNotFoundSub: "No human face seen — look at the camera",
@@ -967,6 +968,7 @@
         approvedSpeak: (v) => `Acceso aprobado para ${v}. Abriendo el portón ahora. ¡Bienvenido!`,
         approvedMsg: (v) => `¡Acceso APROBADO para ${v}! Abriendo portón.`,
         faceScanning: "Buscando rostro humano...",
+        faceAllowPrompt: "Toque Permitir cámara para comenzar...",
         faceCaptured: "Rostro humano detectado y capturado",
         faceNotFoundTitle: "SIN ROSTRO HUMANO",
         faceNotFoundSub: "No se detectó rostro — mire a la cámara",
@@ -1174,6 +1176,46 @@
       el.className = "err-banner show";
     }
 
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const ttsBlobCache = new Map();
+    const SILENT_WAV_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+    const sharedAudioEl = new Audio();
+    sharedAudioEl.playsInline = true;
+    sharedAudioEl.preload = "auto";
+    sharedAudioEl.volume = 1.0;
+    let sharedAudioWired = false;
+    let sharedAnalyserNode = null;
+    let activeAudioObjectUrl = null;
+    let iosAudioUnlocked = false;
+
+    function unlockIOSAudio() {
+      ensureAudioCtx();
+      if (iosAudioUnlocked || activeAudioEl) return;
+      try {
+        sharedAudioEl.muted = true;
+        sharedAudioEl.src = SILENT_WAV_URI;
+        const p = sharedAudioEl.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            if (!activeAudioEl) {
+              sharedAudioEl.pause();
+              sharedAudioEl.currentTime = 0;
+            }
+            sharedAudioEl.muted = false;
+            iosAudioUnlocked = true;
+          }).catch(() => {
+            sharedAudioEl.muted = false;
+          });
+        } else {
+          sharedAudioEl.muted = false;
+          iosAudioUnlocked = true;
+        }
+      } catch (_) {
+        sharedAudioEl.muted = false;
+      }
+    }
+
     function stopActiveAudio() {
       speakSeq += 1;
       if (activeTtsAbort) {
@@ -1187,9 +1229,12 @@
           el.onended = null;
           el.onerror = null;
           el.pause();
-          el.removeAttribute("src");
-          el.load();
+          el.currentTime = 0;
         } catch (_) {}
+      }
+      if (activeAudioObjectUrl) {
+        try { URL.revokeObjectURL(activeAudioObjectUrl); } catch (_) {}
+        activeAudioObjectUrl = null;
       }
       if (activeAudioResolve) {
         const done = activeAudioResolve;
@@ -1213,10 +1258,6 @@
         window.speechSynthesis.speak(u);
       });
     }
-
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const ttsBlobCache = new Map();
 
     async function fetchTtsBlob(text, voice, signal) {
       const key = `${voice}|${text}`;
@@ -1262,18 +1303,32 @@
       const blob = await fetchTtsBlob(text, S().voiceId, controller.signal);
       if (activeTtsAbort === controller) activeTtsAbort = null;
       if (seq !== speakSeq) return;
+      if (activeAudioObjectUrl) {
+        try { URL.revokeObjectURL(activeAudioObjectUrl); } catch (_) {}
+        activeAudioObjectUrl = null;
+      }
       const url = URL.createObjectURL(blob);
+      activeAudioObjectUrl = url;
       return new Promise((resolve, reject) => {
-        if (seq !== speakSeq) { URL.revokeObjectURL(url); resolve(); return; }
-        const audio = new Audio(url);
+        if (seq !== speakSeq) {
+          URL.revokeObjectURL(url);
+          if (activeAudioObjectUrl === url) activeAudioObjectUrl = null;
+          resolve();
+          return;
+        }
+        const audio = sharedAudioEl;
+        audio.onended = null;
+        audio.onerror = null;
+        audio.muted = false;
         audio.volume = 1.0;
         audio.playsInline = true;
+        audio.src = url;
         activeAudioEl = audio;
-        // On iOS Safari, skip createMediaElementSource so Safari never silences/dims speaker playback after mic use
+        // On iOS Safari, reuse the pre-unlocked audio element directly so speaker volume stays loud after camera/mic dialogs
         if (!isIOS) {
           try {
             const ctx = ensureAudioCtx();
-            if (ctx) {
+            if (ctx && !sharedAudioWired) {
               const src = ctx.createMediaElementSource(audio);
               const gain = ctx.createGain();
               gain.gain.value = 1.65;
@@ -1285,13 +1340,20 @@
               gain.connect(comp);
               comp.connect(node);
               node.connect(ctx.destination);
-              analyser = node;
+              sharedAudioWired = true;
+              sharedAnalyserNode = node;
             }
+            if (sharedAnalyserNode) analyser = sharedAnalyserNode;
           } catch (_) {}
         }
         let settled = false;
         const cleanup = () => {
-          URL.revokeObjectURL(url);
+          audio.onended = null;
+          audio.onerror = null;
+          if (activeAudioObjectUrl === url) {
+            try { URL.revokeObjectURL(url); } catch (_) {}
+            activeAudioObjectUrl = null;
+          }
           analyser = null;
           if (activeAudioEl === audio) activeAudioEl = null;
           if (activeAudioResolve === finishClean) activeAudioResolve = null;
@@ -1676,31 +1738,60 @@
       } catch (_) {}
     }
 
-    // Always-on hands-free greeting: arm immediately on load, and also re-arm on first tap if browser waited for a gesture
+    // Always-on hands-free greeting: arm on load, and unlock iOS audio cleanly on tap without colliding with START button
     setTimeout(() => { updateWakeUI(); startWakeListener(); }, 600);
-    document.addEventListener("pointerdown", () => {
-      ensureAudioCtx();
-      if (wakeEnabled && !wakeRecognition && !kioskActive && !kioskPendingLogId) {
+    document.addEventListener("pointerdown", (ev) => {
+      unlockIOSAudio();
+      const target = ev.target;
+      const isControl = target && target.closest && target.closest("#startBtn, #kioskOrb, #langSelect, #nameEditBar, #rowVisitor");
+      if (!isControl && wakeEnabled && !wakeRecognition && !kioskActive && !kioskPendingLogId) {
         startWakeListener();
       }
     }, { passive: true });
+
+    async function waitForVisibleAndSettle(ms) {
+      if (document.visibilityState !== "visible") {
+        await new Promise((resolve) => {
+          const onVis = () => {
+            if (document.visibilityState === "visible") {
+              document.removeEventListener("visibilitychange", onVis);
+              resolve();
+            }
+          };
+          document.addEventListener("visibilitychange", onVis);
+          setTimeout(() => {
+            document.removeEventListener("visibilitychange", onVis);
+            resolve();
+          }, 5000);
+        });
+      }
+      if (ms > 0) await new Promise((r) => setTimeout(r, ms));
+    }
 
     async function captureAndScanFace(myRun) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         return { ok: false, reason: "camera_required", photoData: "", descriptor: null, identify: null };
       }
+      // Stay completely silent while browser / iOS shows the "Allow Camera" prompt
+      setVisual("idle", "FACE ID", S().faceAllowPrompt);
+      document.getElementById("kioskPrompt").textContent = S().faceAllowPrompt;
+      const permStart = Date.now();
       let stream = null;
       try {
+        // Request video only so iOS does not switch AVAudioSession to low-volume PlayAndRecord mode
         stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
+          audio: false,
           video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 } },
         });
       } catch (_) {
         return { ok: false, reason: "camera_required", photoData: "", descriptor: null, identify: null };
       }
+      const permPrompted = (Date.now() - permStart) > 450;
 
-      // Immediately release microphone track so SpeechRecognition is never locked
-      stream.getAudioTracks().forEach((t) => t.stop());
+      if (!kioskActive || myRun !== kioskRunId) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        return { ok: false, reason: "cancelled", photoData: "", descriptor: null, identify: null };
+      }
       activeCamStream = stream;
 
       const vid = document.getElementById("faceVideo");
@@ -1712,12 +1803,21 @@
 
       try {
         await vid.play();
+        // Wait until live video frames are actually rendering on screen
+        const frameWaitEnd = Date.now() + 1800;
+        while (vid.readyState < 2 && Date.now() < frameWaitEnd) {
+          if (!kioskActive || myRun !== kioskRunId) break;
+          await new Promise((r) => setTimeout(r, 80));
+        }
+        // Let iOS finish dismissing the Allow Camera dialog & restoring full speaker audio before speaking
+        const settleMs = permPrompted ? (isIOS ? 1100 : 650) : (isIOS ? 350 : 100);
+        await waitForVisibleAndSettle(settleMs);
         if (!kioskActive || myRun !== kioskRunId) {
           stopCameraStream();
           return { ok: false, reason: "cancelled", photoData: "", descriptor: null, identify: null };
         }
 
-        // Greet and instruct visitor to look at the camera while models warm up & scan
+        // Now that camera permission is granted & dialog is closed, greet and guide visitor clearly
         const promptPromise = speakText(S().faceLookPrompt);
         const modelsReady = await Promise.race([
           ensureFaceModels(),
@@ -1806,7 +1906,26 @@
       }
     }
 
+    let autoResetTimer = null;
+
+    function clearAutoReset() {
+      if (autoResetTimer) {
+        clearTimeout(autoResetTimer);
+        autoResetTimer = null;
+      }
+    }
+
+    function scheduleAutoReset(expectedRunId, delayMs = 4500) {
+      clearAutoReset();
+      autoResetTimer = setTimeout(() => {
+        autoResetTimer = null;
+        if (kioskActive || kioskPendingLogId || kioskRunId !== expectedRunId) return;
+        stopKiosk(true);
+      }, delayMs);
+    }
+
     function stopKiosk(resetText = true) {
+      clearAutoReset();
       kioskRunId += 1;
       kioskActive = false;
       kioskPendingLogId = null;
@@ -1820,7 +1939,10 @@
       document.getElementById("startBtn").classList.remove("active");
       document.getElementById("startBtnLabel").textContent = S().start;
       if (resetText) {
+        showError("");
         setFaceStrip(null);
+        setField("kVisitor", "rowVisitor", "—");
+        setField("kResident", "rowResident", "—");
         setVisual("idle", S().ready, wakeEnabled ? S().wakeArmedMsg : S().standby);
         document.getElementById("kioskPrompt").innerHTML = S().introHtml;
         if (wakeEnabled) setTimeout(startWakeListener, 700);
@@ -1873,8 +1995,9 @@
           playChime("approved");
           setVisual("approved", S().approvedLbl, S().approvedMsg(rLabel));
           await speakText(S().faceWelcomeResident(rLabel));
+          if (myRun !== kioskRunId) return;
           setVisual("approved", S().approvedLbl, S().approvedMsg(rLabel));
-          if (wakeEnabled) setTimeout(startWakeListener, 4000);
+          scheduleAutoReset(myRun, 4500);
           return;
         }
 
@@ -1947,6 +2070,7 @@
     }
 
     function toggleKiosk() {
+      unlockIOSAudio();
       if (kioskActive || kioskPendingLogId) stopKiosk(true);
       else startKioskFlow();
     }
@@ -1964,6 +2088,7 @@
         if (!entry || entry.gate_status === "awaiting_approval") return;
 
         const decided = entry.gate_status;
+        const decidedRunId = kioskRunId;
         kioskPendingLogId = null;
         kioskActive = false;
         document.getElementById("startBtn").classList.remove("active");
@@ -1973,14 +2098,16 @@
           playChime("approved");
           setVisual("approved", S().approvedLbl, S().approvedMsg(entry.visitor_name));
           await speakText(S().approvedSpeak(entry.visitor_name));
+          if (decidedRunId !== kioskRunId) return;
           setVisual("approved", S().approvedLbl, S().approvedMsg(entry.visitor_name));
         } else {
           playChime("denied");
           setVisual("denied", S().deniedLbl, S().deniedMsg);
           await speakText(S().deniedSpeak);
+          if (decidedRunId !== kioskRunId) return;
           setVisual("denied", S().deniedLbl, S().deniedMsg);
         }
-        if (wakeEnabled) setTimeout(startWakeListener, 4000);
+        scheduleAutoReset(decidedRunId, 4500);
       } catch (_) {}
     }, 2500);
   </script>
