@@ -738,25 +738,46 @@
 
     .security-flash-banner {
       display: none;
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      left: 14px;
+      max-width: 440px;
+      margin-left: auto;
+      z-index: 80;
       align-items: center;
       gap: 12px;
-      padding: 12px 16px;
-      margin-bottom: 14px;
+      padding: 12px 14px;
       border-radius: 14px;
-      background: linear-gradient(90deg, rgba(127, 29, 29, 0.72), rgba(153, 27, 27, 0.45));
-      border: 1.5px solid rgba(248, 113, 113, 0.85);
-      box-shadow: 0 0 22px rgba(239, 68, 68, 0.28);
-      cursor: pointer;
+      background: linear-gradient(135deg, rgba(127, 29, 29, 0.96), rgba(69, 10, 10, 0.96));
+      border: 1.5px solid rgba(248, 113, 113, 0.92);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), 0 0 24px rgba(239, 68, 68, 0.35);
+      backdrop-filter: blur(10px);
     }
     .security-flash-banner.show { display: flex; }
     .security-flash-banner img {
-      width: 52px;
-      height: 52px;
+      width: 50px;
+      height: 50px;
       border-radius: 10px;
       object-fit: cover;
       border: 2px solid #f87171;
       flex-shrink: 0;
     }
+    .alert-pill-mini {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      background: rgba(239, 68, 68, 0.18);
+      border: 1px solid rgba(248, 113, 113, 0.65);
+      color: #fecaca;
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .alert-pill-mini.show { display: inline-flex; }
+    .alert-pill-mini:hover { background: rgba(239, 68, 68, 0.3); }
     .tab-alert-count {
       display: none;
       margin-left: 6px;
@@ -876,6 +897,9 @@
         <img class="brand-logo" src="/logo" alt="Sentinel Nexus — AI Security Solutions" />
       </div>
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <button class="alert-pill-mini" id="headerAlertToggleBtn" onclick="toggleSecurityPopup()" title="Mostrar / minimizar última alerta de seguridad">
+          🚨 <span id="headerAlertCount">0</span>
+        </button>
         <a href="/" class="btn btn-ghost btn-sm" style="text-decoration:none;">Visitor Kiosk</a>
         <button class="btn btn-emerald btn-sm" id="testGateBtn" title="Pulse physical gate relay for 1.5s">
           Test Open Gate
@@ -890,13 +914,16 @@
 
   <main>
     <div id="gateToast" class="banner" style="margin-top:0; margin-bottom:14px;"></div>
-    <div id="securityFlashBanner" class="security-flash-banner" onclick="switchTab('alerts')" title="Click to open Security Alerts">
-      <img id="securityFlashImg" src="/icon.png?v=3" alt="Alert photo" style="display:none;" />
-      <div style="flex:1; min-width:0;">
-        <div id="securityFlashTitle" style="font-weight:800; font-size:0.94rem; color:#fecaca;">ALERTA DE SEGURIDAD</div>
-        <div id="securityFlashSub" style="font-size:0.82rem; color:#fee2e2; margin-top:2px;"></div>
+    <div id="securityFlashBanner" class="security-flash-banner" role="alert">
+      <img id="securityFlashImg" src="/icon.png?v=3" alt="Alert photo" style="display:none; cursor:pointer;" onclick="openAlertsFromPopup()" />
+      <div style="flex:1; min-width:0; cursor:pointer;" onclick="openAlertsFromPopup()">
+        <div id="securityFlashTitle" style="font-weight:800; font-size:0.9rem; color:#fecaca;">ALERTA DE SEGURIDAD</div>
+        <div id="securityFlashSub" style="font-size:0.78rem; color:#fee2e2; margin-top:2px;"></div>
       </div>
-      <span class="btn btn-danger btn-sm" style="pointer-events:none;">Ver Alertas</span>
+      <div style="display:flex; flex-direction:column; gap:5px; flex-shrink:0;">
+        <button type="button" class="btn btn-danger btn-sm" style="padding:5px 9px; font-size:0.74rem;" onclick="openAlertsFromPopup()">Ver</button>
+        <button type="button" class="btn btn-ghost btn-sm" style="padding:4px 9px; font-size:0.72rem;" onclick="hideSecurityPopup()" title="Minimizar alerta">Minimizar</button>
+      </div>
     </div>
     <section class="stats">
       <div class="stat-card">
@@ -1407,6 +1434,30 @@
       populateResidentSelect();
     }
 
+    function findResidentFace(r) {
+      const fullLow = `${r.first_name} ${r.last_name}`.trim().toLowerCase();
+      return (facesCache || []).find((f) => {
+        if (f.resident_id && Number(f.resident_id) === Number(r.id)) return true;
+        return f.role === "resident" && fullLow && (f.label || "").trim().toLowerCase() === fullLow;
+      }) || null;
+    }
+
+    window.enrollFaceForResident = function(id) {
+      const r = residentsCache.find((x) => x.id === id);
+      if (!r) return;
+      switchTab("faces");
+      setTimeout(() => {
+        const roleSel = document.getElementById("faceRoleSelect");
+        roleSel.value = "resident";
+        document.getElementById("faceResidentWrap").style.display = "block";
+        populateFaceResidentSelect();
+        document.getElementById("faceResidentSelect").value = String(r.id);
+        document.getElementById("faceLabelInput").value = `${r.first_name} ${r.last_name}`.trim();
+        document.getElementById("facePhoneInput").value = r.phone || "";
+        document.getElementById("faceLabelInput").scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 100);
+    };
+
     function renderResidents() {
       const grid = document.getElementById("residentsGrid");
       if (!residentsCache.length) {
@@ -1416,13 +1467,23 @@
       grid.innerHTML = residentsCache.map((r) => {
         const fullName = `${r.first_name} ${r.last_name}`.trim();
         const isActive = Number(r.is_active ?? 1) !== 0;
+        const faceProf = findResidentFace(r);
+        const faceBadge = faceProf
+          ? `<span class="badge badge-active" title="Abre el portón automático al reconocer el rostro">✓ Face ID Auto-Gate</span>`
+          : `<span class="badge" style="opacity:0.7;">Sin Face ID</span>`;
         return `
           <div class="card${isActive ? "" : " card-inactive"}">
             <div class="card-head">
-              <div class="card-title">${esc(fullName)}</div>
-              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                ${r.apartment ? `<span class="badge">Apt ${esc(r.apartment)}</span>` : ""}
-                <span class="badge ${isActive ? "badge-active" : "badge-inactive"}">${isActive ? "ACTIVE" : "INACTIVE"}</span>
+              <div style="display:flex; gap:10px; align-items:center; min-width:0;">
+                ${faceProf && faceProf.photo_data ? `<img class="snap-thumb" style="width:52px; height:52px;" src="${faceProf.photo_data}" alt="${esc(fullName)}" title="Ver foto Face ID" onclick="openPhotoLightbox(this.src, '${esc(fullName)}', 'Resident Face ID (Auto-Open Gate)')" />` : ""}
+                <div style="min-width:0;">
+                  <div class="card-title">${esc(fullName)}</div>
+                  <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap; margin-top:4px;">
+                    ${r.apartment ? `<span class="badge">Apt ${esc(r.apartment)}</span>` : ""}
+                    <span class="badge ${isActive ? "badge-active" : "badge-inactive"}">${isActive ? "ACTIVE" : "INACTIVE"}</span>
+                    ${faceBadge}
+                  </div>
+                </div>
               </div>
             </div>
             <div class="meta-line">
@@ -1434,6 +1495,9 @@
             </div>
             <div class="card-actions">
               <button class="btn btn-sm ${isActive ? "btn-active-on" : "btn-active-off"}" onclick="toggleResidentActive(${r.id}, ${isActive ? "false" : "true"})" title="${isActive ? "Click to mark Inactive (disables gate & Face ID)" : "Click to mark Active"}">${isActive ? "● Active" : "○ Inactive"}</button>
+              ${faceProf
+                ? `<button class="btn btn-primary btn-sm" onclick="openEditFaceModal(${faceProf.id})">Face ID</button>`
+                : `<button class="btn btn-primary btn-sm" onclick="enrollFaceForResident(${r.id})">+ Enroll Face ID</button>`}
               <button class="btn btn-emerald btn-sm" onclick="alertResident(${r.id})" ${isActive ? "" : "disabled style='opacity:0.45; cursor:not-allowed;'"}>Send Alert</button>
               <button class="btn btn-ghost btn-sm" onclick="editResident(${r.id})">Edit</button>
               <button class="btn btn-danger btn-sm" onclick="deleteResident(${r.id}, '${esc(fullName)}')">Delete</button>
@@ -2215,6 +2279,40 @@
       name_mismatch: { title: "ALERTA ROSTRO", cls: "badge-suspicious" },
     };
 
+    let securityPopupTimer = null;
+    let lastSecurityAlertSig = "";
+
+    window.hideSecurityPopup = function() {
+      if (securityPopupTimer) { clearTimeout(securityPopupTimer); securityPopupTimer = null; }
+      const flash = document.getElementById("securityFlashBanner");
+      if (flash) flash.classList.remove("show");
+    };
+
+    window.showSecurityPopup = function(autoHideMs = 7000) {
+      const flash = document.getElementById("securityFlashBanner");
+      if (!flash) return;
+      if (securityPopupTimer) { clearTimeout(securityPopupTimer); securityPopupTimer = null; }
+      flash.classList.add("show");
+      if (autoHideMs > 0) {
+        securityPopupTimer = setTimeout(() => {
+          securityPopupTimer = null;
+          flash.classList.remove("show");
+        }, autoHideMs);
+      }
+    };
+
+    window.toggleSecurityPopup = function() {
+      const flash = document.getElementById("securityFlashBanner");
+      if (!flash) return;
+      if (flash.classList.contains("show")) hideSecurityPopup();
+      else showSecurityPopup(8000);
+    };
+
+    window.openAlertsFromPopup = function() {
+      hideSecurityPopup();
+      switchTab("alerts");
+    };
+
     async function loadSecurityAlerts(forceRender = false) {
       try {
         const [facesRes, logsRes] = await Promise.all([
@@ -2226,6 +2324,8 @@
         const logsData = await logsRes.json();
         const faces = facesData.faces || [];
         const logs = logsData.logs || [];
+        facesCache = faces;
+        if (residentsCache.length) renderResidents();
 
         const flaggedFaces = faces.filter(
           (f) => f.role === "visitor" && FLAG_STATUSES.has((f.visitor_status || "").toLowerCase())
@@ -2241,6 +2341,12 @@
           el.textContent = String(totalCount);
           el.classList.toggle("show", totalCount > 0);
         });
+        const hdrBtn = document.getElementById("headerAlertToggleBtn");
+        const hdrCnt = document.getElementById("headerAlertCount");
+        if (hdrBtn && hdrCnt) {
+          hdrCnt.textContent = String(totalCount);
+          hdrBtn.classList.toggle("show", totalCount > 0);
+        }
 
         // If user is actively typing inside a record textarea in Security Alerts, update counters/banner only (never wipe typing!)
         const activeEl = document.activeElement;
@@ -2254,14 +2360,15 @@
           }) || null;
         };
 
-        // Update live top-of-dashboard security flash banner
-        const flash = document.getElementById("securityFlashBanner");
+        // Update floating auto-hiding security pop-up (only pops up on NEW alerts, then hides after 7s!)
         const flashImg = document.getElementById("securityFlashImg");
         const flashTitle = document.getElementById("securityFlashTitle");
         const flashSub = document.getElementById("securityFlashSub");
+        let alertSig = "";
         if (flaggedLogs.length > 0) {
           const latest = flaggedLogs[0];
           const meta = FLAG_LABELS[(latest.face_status || "").toLowerCase()] || { title: "ALERTA" };
+          alertSig = `log:${latest.id}:${latest.face_status}`;
           flashTitle.textContent = `🚨 ${meta.title}: Visitante ${latest.visitor_name} — Residente: ${latest.resident_name}${latest.apartment ? " (Apt " + latest.apartment + ")" : ""}`;
           flashSub.textContent = `Foto capturada: ${formatPhotoDateTime(latest.created_at)}`;
           if (latest.photo_data) {
@@ -2270,7 +2377,6 @@
           } else {
             flashImg.style.display = "none";
           }
-          flash.classList.add("show");
         } else if (flaggedFaces.length > 0) {
           const latest = flaggedFaces[0];
           const meta = FLAG_LABELS[(latest.visitor_status || "").toLowerCase()] || { title: "ALERTA" };
@@ -2278,6 +2384,7 @@
           const visitInfo = lastVisit
             ? ` • Visitó a ${lastVisit.resident_name}${lastVisit.apartment ? " (Apt " + lastVisit.apartment + ")" : ""}`
             : "";
+          alertSig = `face:${latest.id}:${latest.visitor_status}:${flaggedFaces.length}`;
           flashTitle.textContent = `⚠ ${flaggedFaces.length} visitante(s) en alerta — ${meta.title}: ${latest.label}`;
           flashSub.textContent = `Foto: ${formatPhotoDateTime(lastVisit ? lastVisit.created_at : latest.created_at)}${visitInfo}${latest.notes ? " • " + latest.notes : ""}`;
           if (latest.photo_data) {
@@ -2286,9 +2393,13 @@
           } else {
             flashImg.style.display = "none";
           }
-          flash.classList.add("show");
         } else {
-          flash.classList.remove("show");
+          lastSecurityAlertSig = "";
+          hideSecurityPopup();
+        }
+        if (alertSig && alertSig !== lastSecurityAlertSig) {
+          lastSecurityAlertSig = alertSig;
+          showSecurityPopup(7000);
         }
 
         if (isTypingInAlerts) return;
@@ -2388,6 +2499,10 @@
                       <button type="button" class="btn btn-primary btn-sm" onclick="saveFaceRecord(${f.id})">Guardar Récord</button>
                     </div>
                   </div>
+                  <div class="card-actions" style="margin-top:auto;">
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="openEditFaceModal(${f.id})">Edit / Photo</button>
+                    <button type="button" class="btn btn-danger btn-sm" onclick="deleteFace(${f.id}, '${esc(f.label)}')">Borrar Visitante</button>
+                  </div>
                 </div>
               `;
             }).join("");
@@ -2430,6 +2545,10 @@
                     <option value="detained">🚔 Detenido</option>
                     <option value="wanted">🎯 Buscado</option>
                   </select>
+                  <div class="card-actions" style="margin-top:auto;">
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="openEditFaceModal(${f.id})">Edit / Photo</button>
+                    <button type="button" class="btn btn-danger btn-sm" onclick="deleteFace(${f.id}, '${esc(f.label)}')">Borrar</button>
+                  </div>
                 </div>
               `;
             }).join("");
@@ -2561,6 +2680,8 @@
         if (!res.ok) throw new Error(data.error || "Could not update face profile.");
         closeEditFaceModal();
         await loadFaces();
+        await loadSecurityAlerts(true);
+        if (residentsCache.length) renderResidents();
       } catch (err) {
         banner.className = "banner err show";
         banner.textContent = err.message || "Update failed.";
@@ -2591,6 +2712,8 @@
       if (!confirm(`Remove Face ID for "${label}"?`)) return;
       await fetch(`/api/faces/${id}`, { method: "DELETE" });
       await loadFaces();
+      await loadSecurityAlerts(true);
+      if (residentsCache.length) renderResidents();
     };
 
     document.getElementById("refreshFacesBtn").addEventListener("click", loadFaces);
