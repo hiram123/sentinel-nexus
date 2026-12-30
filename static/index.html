@@ -895,6 +895,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
+      cursor: pointer;
     }
     .cam-stage video,
     .cam-stage img {
@@ -902,6 +903,63 @@
       height: 100%;
       object-fit: cover;
       display: none;
+    }
+    .cam-stage.is-fullscreen,
+    .cam-stage:fullscreen {
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      aspect-ratio: auto !important;
+      border-radius: 0 !important;
+      border: none !important;
+      z-index: 9999 !important;
+      background: #000 !important;
+    }
+    .cam-stage.is-fullscreen video,
+    .cam-stage.is-fullscreen img,
+    .cam-stage:fullscreen video,
+    .cam-stage:fullscreen img {
+      object-fit: contain;
+    }
+    .cam-fs-btn {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      z-index: 6;
+      background: rgba(2, 6, 23, 0.78);
+      color: #f8fafc;
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+    }
+    .cam-fs-btn:hover {
+      background: rgba(14, 165, 233, 0.85);
+      color: #020617;
+    }
+    .cam-stage.is-fullscreen .cam-fs-btn,
+    .cam-stage:fullscreen .cam-fs-btn {
+      top: 16px;
+      bottom: auto;
+      right: 16px;
+      padding: 9px 15px;
+      font-size: 0.9rem;
+      background: rgba(239, 68, 68, 0.9);
+      border-color: #fca5a5;
+    }
+    .cam-select-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .cam-select-bar select {
+      padding: 6px 10px;
+      font-size: 0.82rem;
+      font-weight: 600;
     }
     .cam-overlay {
       position: absolute;
@@ -1313,10 +1371,14 @@
             </div>
             <span class="badge" id="lprCamBadge">LPR READY</span>
           </div>
-          <div class="cam-stage">
+          <div class="cam-select-bar">
+            <select id="lprCamSelect" aria-label="Select camera for Monitor 1"></select>
+          </div>
+          <div class="cam-stage" id="lprCamStage" title="Click to toggle Full Screen" onclick="toggleCameraFullscreen('lprCamStage')">
             <video id="lprLiveVideo" autoplay playsinline muted></video>
             <img id="lprLiveImg" alt="LPR Camera Stream" />
             <canvas class="cam-overlay" id="lprOverlayCanvas" width="640" height="360"></canvas>
+            <button type="button" class="cam-fs-btn" onclick="event.stopPropagation(); toggleCameraFullscreen('lprCamStage')">⛶ Full Screen</button>
             <div class="cam-placeholder" id="lprCamPlaceholder">
               Conecte una cámara IP (URL HTTP/MJPEG/RTSP) o use una cámara USB/Local para leer tablillas en la entrada.
             </div>
@@ -1342,10 +1404,14 @@
             </div>
             <span class="badge badge-active" id="faceCamBadge">FACE AI</span>
           </div>
-          <div class="cam-stage">
+          <div class="cam-select-bar">
+            <select id="faceCamSelect" aria-label="Select camera for Monitor 2"></select>
+          </div>
+          <div class="cam-stage" id="faceCamStage" title="Click to toggle Full Screen" onclick="toggleCameraFullscreen('faceCamStage')">
             <video id="faceGateVideo" autoplay playsinline muted></video>
             <img id="faceGateImg" alt="Face Camera Stream" />
             <canvas class="cam-overlay" id="faceOverlayCanvas" width="640" height="360"></canvas>
+            <button type="button" class="cam-fs-btn" onclick="event.stopPropagation(); toggleCameraFullscreen('faceCamStage')">⛶ Full Screen</button>
             <div class="cam-placeholder" id="faceCamPlaceholder">
               Active el monitor en vivo para reconocer rostros de residentes activos (apertura automática) y detectar visitantes en alerta.
             </div>
@@ -3127,18 +3193,119 @@
     // ================= GATE CAMERAS (LPR & FACIAL RECOGNITION) =================
     let camerasCache = [];
     let platesCache = [];
+    let selectedLprCamId = null;
+    let selectedFaceCamId = null;
     let lprCamStream = null;
     let faceGateStream = null;
     let faceGateTimer = null;
     let faceGateLastMatchAt = 0;
     let liveBridgeRefreshTimer = null;
+    let liveCamMetaTick = 0;
+
+    function getAssignedCameras() {
+      let lprCam = selectedLprCamId ? camerasCache.find((c) => c.id === selectedLprCamId) : null;
+      let faceCam = selectedFaceCamId ? camerasCache.find((c) => c.id === selectedFaceCamId) : null;
+      if (!lprCam) lprCam = camerasCache.find((c) => c.role === "lpr") || null;
+      if (!faceCam) faceCam = camerasCache.find((c) => c.role === "face" && (!lprCam || c.id !== lprCam.id)) || camerasCache.find((c) => c.role === "face") || null;
+      // Fallback: if all cameras have the same role, still display a 2nd camera in the other monitor!
+      if (!lprCam && camerasCache.length) {
+        lprCam = camerasCache.find((c) => !faceCam || c.id !== faceCam.id) || camerasCache[0];
+      }
+      if (!faceCam && camerasCache.length) {
+        faceCam = camerasCache.find((c) => !lprCam || c.id !== lprCam.id) || camerasCache[0];
+      }
+      return { lprCam, faceCam };
+    }
+
+    function updateFullscreenBtnLabels() {
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
+      ["lprCamStage", "faceCamStage"].forEach((id) => {
+        const stage = document.getElementById(id);
+        if (!stage) return;
+        const active = stage.classList.contains("is-fullscreen") || fsEl === stage;
+        const btn = stage.querySelector(".cam-fs-btn");
+        if (btn) btn.textContent = active ? "✕ Exit Full Screen" : "⛶ Full Screen";
+      });
+    }
+
+    window.toggleCameraFullscreen = function(stageId) {
+      const stage = document.getElementById(stageId);
+      if (!stage) return;
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
+      const isCssFs = stage.classList.contains("is-fullscreen");
+      if (fsEl === stage) {
+        if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        stage.classList.remove("is-fullscreen");
+        updateFullscreenBtnLabels();
+        return;
+      }
+      if (isCssFs) {
+        stage.classList.remove("is-fullscreen");
+        updateFullscreenBtnLabels();
+        return;
+      }
+      stage.classList.add("is-fullscreen");
+      if (stage.requestFullscreen) {
+        stage.requestFullscreen().catch(() => {});
+      } else if (stage.webkitRequestFullscreen) {
+        try { stage.webkitRequestFullscreen(); } catch (_) {}
+      }
+      updateFullscreenBtnLabels();
+    };
+
+    window.focusCameraFullscreen = function(camId) {
+      const cam = camerasCache.find((c) => c.id === camId);
+      if (!cam) return;
+      if (cam.role === "lpr") {
+        selectedLprCamId = cam.id;
+        renderCameras();
+        toggleCameraFullscreen("lprCamStage");
+      } else {
+        selectedFaceCamId = cam.id;
+        renderCameras();
+        toggleCameraFullscreen("faceCamStage");
+      }
+    };
+
+    document.addEventListener("fullscreenchange", () => {
+      if (!document.fullscreenElement) {
+        document.querySelectorAll(".cam-stage.is-fullscreen").forEach((el) => el.classList.remove("is-fullscreen"));
+      }
+      updateFullscreenBtnLabels();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        document.querySelectorAll(".cam-stage.is-fullscreen").forEach((el) => el.classList.remove("is-fullscreen"));
+        updateFullscreenBtnLabels();
+      }
+    });
+
+    document.getElementById("lprCamSelect")?.addEventListener("change", (e) => {
+      selectedLprCamId = e.target.value ? Number(e.target.value) : null;
+      renderCameras();
+    });
+    document.getElementById("faceCamSelect")?.addEventListener("change", (e) => {
+      selectedFaceCamId = e.target.value ? Number(e.target.value) : null;
+      renderCameras();
+    });
 
     function startLiveBridgePolling() {
       if (liveBridgeRefreshTimer) return;
-      liveBridgeRefreshTimer = setInterval(() => {
+      liveBridgeRefreshTimer = setInterval(async () => {
         if (!document.getElementById("view-cameras").classList.contains("active")) return;
-        const lprCam = camerasCache.find((c) => c.role === "lpr");
-        const faceCam = camerasCache.find((c) => c.role === "face");
+        liveCamMetaTick += 1;
+        if (liveCamMetaTick % 8 === 0) {
+          try {
+            const r = await fetch("/api/cameras");
+            if (r.ok) {
+              const d = await r.json();
+              camerasCache = d.cameras || [];
+              renderCameras();
+            }
+          } catch (_) {}
+        }
+        const { lprCam, faceCam } = getAssignedCameras();
         const ts = Date.now();
         if (lprCam && lprCam.live && !lprCamStream) {
           const img = document.getElementById("lprLiveImg");
@@ -3202,11 +3369,21 @@
     }
 
     function renderCameras() {
-      const lprCam = camerasCache.find((c) => c.role === "lpr");
-      const faceCam = camerasCache.find((c) => c.role === "face");
+      const { lprCam, faceCam } = getAssignedCameras();
+      const lprSel = document.getElementById("lprCamSelect");
+      const faceSel = document.getElementById("faceCamSelect");
+      if (lprSel && faceSel) {
+        const opts = camerasCache.length
+          ? camerasCache.map((c) => `<option value="${c.id}">${c.live ? "🟢 " : "⚪ "}${esc(c.name)} (${c.role === "face" ? "Face" : "LPR"})</option>`).join("")
+          : `<option value="">No cameras added yet</option>`;
+        lprSel.innerHTML = opts;
+        faceSel.innerHTML = opts;
+        if (lprCam) lprSel.value = String(lprCam.id);
+        if (faceCam) faceSel.value = String(faceCam.id);
+      }
       if (lprCam) {
         document.getElementById("lprCamSubtitle").textContent =
-          `${lprCam.location || "Gate"} • ${lprCam.live ? "🟢 LIVE STREAM CONNECTED" : (lprCam.stream_url ? lprCam.stream_url : (lprCam.source_type === "browser" ? "Local/USB Camera" : "No IP URL set yet"))}`;
+          `${lprCam.name} • ${lprCam.live ? "🟢 LIVE STREAM CONNECTED" : (lprCam.stream_url ? lprCam.stream_url : (lprCam.source_type === "browser" ? "Local/USB Camera" : "No IP URL set yet"))}`;
         const img = document.getElementById("lprLiveImg");
         if (lprCam.live && !lprCamStream) {
           img.src = `/api/cameras/${lprCam.id}/live.jpg?t=${Date.now()}`;
@@ -3222,7 +3399,7 @@
       }
       if (faceCam) {
         document.getElementById("faceCamSubtitle").textContent =
-          `${faceCam.location || "Gate"} • ${faceCam.live ? "🟢 LIVE STREAM CONNECTED" : (faceCam.stream_url ? faceCam.stream_url : (faceCam.source_type === "browser" ? "Local/USB Camera" : "No IP URL set yet"))}`;
+          `${faceCam.name} • ${faceCam.live ? "🟢 LIVE STREAM CONNECTED" : (faceCam.stream_url ? faceCam.stream_url : (faceCam.source_type === "browser" ? "Local/USB Camera" : "No IP URL set yet"))}`;
         const fimg = document.getElementById("faceGateImg");
         if (faceCam.live && !faceGateStream) {
           fimg.src = `/api/cameras/${faceCam.id}/live.jpg?t=${Date.now()}`;
@@ -3240,7 +3417,10 @@
         <div class="card">
           <div class="card-head">
             <div class="card-title">${esc(c.name)}</div>
-            <span class="badge ${c.role === "face" ? "badge-active" : ""}">${c.role === "face" ? "FACE ID" : "LPR TABLILLAS"}</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              ${c.live ? `<span class="badge badge-active">🟢 LIVE</span>` : ""}
+              <span class="badge ${c.role === "face" ? "badge-active" : ""}">${c.role === "face" ? "FACE ID" : "LPR TABLILLAS"}</span>
+            </div>
           </div>
           <div class="meta-line">
             <div><strong>Location:</strong> ${esc(c.location || "Main Entrance")}</div>
@@ -3249,6 +3429,7 @@
             ${c.last_result ? `<div><strong>Last read:</strong> ${esc(c.last_result)} (${esc(formatPhotoDateTime(c.last_capture_at))})</div>` : ""}
           </div>
           <div class="card-actions">
+            ${c.live ? `<button class="btn btn-emerald btn-sm" onclick="focusCameraFullscreen(${c.id})">⛶ Full Screen</button>` : ""}
             <button class="btn btn-primary btn-sm" onclick="openCameraModal(${c.id})">Edit / URL</button>
             <button class="btn btn-danger btn-sm" onclick="deleteCameraItem(${c.id}, '${esc(c.name)}')">Delete</button>
           </div>
@@ -3596,7 +3777,7 @@
           snapData = c.toDataURL("image/jpeg", 0.75);
         } catch (_) {}
       }
-      const lprCam = camerasCache.find((c) => c.role === "lpr");
+      const { lprCam } = getAssignedCameras();
       try {
         const res = await fetch("/api/cameras/lpr-scan", {
           method: "POST",
@@ -3640,7 +3821,7 @@
 
     document.getElementById("startFaceGateBtn").addEventListener("click", async () => {
       const banner = document.getElementById("faceGateBanner");
-      const faceCam = camerasCache.find((c) => c.role === "face");
+      const { faceCam } = getAssignedCameras();
       const useLiveBridgeImg = Boolean(faceCam && faceCam.live);
       banner.className = "banner ok show";
       banner.textContent = useLiveBridgeImg
@@ -3696,7 +3877,7 @@
                 customText: "",
                 ts: Date.now(),
               };
-              const curCam = camerasCache.find((c) => c.role === "face");
+              const { faceCam: curCam } = getAssignedCameras();
               const photoData = snap.toDataURL("image/jpeg", 0.74);
               const allowAutoOpen = (Date.now() - faceGateLastMatchAt >= 5000) && (curCam ? Boolean(curCam.auto_open) : true);
               const res = await fetch("/api/kiosk/face-identify", {
@@ -3804,7 +3985,8 @@
       cameraModal.classList.add("open");
     };
     window.editPrimaryCamera = function(role) {
-      const c = camerasCache.find((x) => x.role === role);
+      const assigned = getAssignedCameras();
+      const c = role === "lpr" ? assigned.lprCam : assigned.faceCam;
       openCameraModal(c ? c.id : null);
       if (!c) document.getElementById("camRole").value = role;
     };
