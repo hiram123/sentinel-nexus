@@ -3054,6 +3054,33 @@
     let faceGateStream = null;
     let faceGateTimer = null;
     let faceGateLastMatchAt = 0;
+    let liveBridgeRefreshTimer = null;
+
+    function startLiveBridgePolling() {
+      if (liveBridgeRefreshTimer) return;
+      liveBridgeRefreshTimer = setInterval(() => {
+        if (!document.getElementById("view-cameras").classList.contains("active")) return;
+        const lprCam = camerasCache.find((c) => c.role === "lpr");
+        const faceCam = camerasCache.find((c) => c.role === "face");
+        const ts = Date.now();
+        if (lprCam && lprCam.live && !lprCamStream) {
+          const img = document.getElementById("lprLiveImg");
+          img.src = `/api/cameras/${lprCam.id}/live.jpg?t=${ts}`;
+          img.style.display = "block";
+          document.getElementById("lprCamPlaceholder").style.display = "none";
+          document.getElementById("lprCamBadge").textContent = "LIVE WYZE/IP";
+          document.getElementById("lprCamBadge").className = "badge badge-active";
+        }
+        if (faceCam && faceCam.live && !faceGateStream) {
+          const img = document.getElementById("faceGateImg");
+          img.src = `/api/cameras/${faceCam.id}/live.jpg?t=${ts}`;
+          img.style.display = "block";
+          document.getElementById("faceCamPlaceholder").style.display = "none";
+          document.getElementById("faceCamBadge").textContent = "LIVE WYZE/IP";
+        }
+      }, 1000);
+    }
+    startLiveBridgePolling();
 
     function populatePlateResidentSelect() {
       const sel = document.getElementById("newPlateResidentSelect");
@@ -3102,9 +3129,15 @@
       const faceCam = camerasCache.find((c) => c.role === "face");
       if (lprCam) {
         document.getElementById("lprCamSubtitle").textContent =
-          `${lprCam.location || "Gate"} • ${lprCam.stream_url ? lprCam.stream_url : (lprCam.source_type === "browser" ? "Local/USB Camera" : "No IP URL set yet")}`;
+          `${lprCam.location || "Gate"} • ${lprCam.live ? "🟢 LIVE STREAM CONNECTED" : (lprCam.stream_url ? lprCam.stream_url : (lprCam.source_type === "browser" ? "Local/USB Camera" : "No IP URL set yet"))}`;
         const img = document.getElementById("lprLiveImg");
-        if (lprCam.source_type === "ip" && lprCam.stream_url && /^https?:\/\//i.test(lprCam.stream_url) && !lprCamStream) {
+        if (lprCam.live && !lprCamStream) {
+          img.src = `/api/cameras/${lprCam.id}/live.jpg?t=${Date.now()}`;
+          img.style.display = "block";
+          document.getElementById("lprCamPlaceholder").style.display = "none";
+          document.getElementById("lprCamBadge").textContent = "LIVE WYZE/IP";
+          document.getElementById("lprCamBadge").className = "badge badge-active";
+        } else if (lprCam.source_type === "ip" && lprCam.stream_url && /^https?:\/\//i.test(lprCam.stream_url) && !lprCamStream) {
           img.src = lprCam.stream_url;
           img.style.display = "block";
           document.getElementById("lprCamPlaceholder").style.display = "none";
@@ -3112,7 +3145,14 @@
       }
       if (faceCam) {
         document.getElementById("faceCamSubtitle").textContent =
-          `${faceCam.location || "Gate"} • ${faceCam.stream_url ? faceCam.stream_url : (faceCam.source_type === "browser" ? "Local/USB Camera" : "No IP URL set yet")}`;
+          `${faceCam.location || "Gate"} • ${faceCam.live ? "🟢 LIVE STREAM CONNECTED" : (faceCam.stream_url ? faceCam.stream_url : (faceCam.source_type === "browser" ? "Local/USB Camera" : "No IP URL set yet"))}`;
+        const fimg = document.getElementById("faceGateImg");
+        if (faceCam.live && !faceGateStream) {
+          fimg.src = `/api/cameras/${faceCam.id}/live.jpg?t=${Date.now()}`;
+          fimg.style.display = "block";
+          document.getElementById("faceCamPlaceholder").style.display = "none";
+          document.getElementById("faceCamBadge").textContent = "LIVE WYZE/IP";
+        }
       }
       const list = document.getElementById("camerasList");
       if (!camerasCache.length) {
@@ -3232,12 +3272,21 @@
       if (!plate) return;
       let snapData = "";
       const vid = document.getElementById("lprLiveVideo");
+      const img = document.getElementById("lprLiveImg");
       if (lprCamStream && vid && vid.readyState >= 2) {
         const c = document.createElement("canvas");
         c.width = 320;
         c.height = 180;
         c.getContext("2d").drawImage(vid, 0, 0, 320, 180);
         snapData = c.toDataURL("image/jpeg", 0.75);
+      } else if (img && img.style.display === "block" && img.complete && img.naturalWidth > 0) {
+        try {
+          const c = document.createElement("canvas");
+          c.width = 320;
+          c.height = 180;
+          c.getContext("2d").drawImage(img, 0, 0, 320, 180);
+          snapData = c.toDataURL("image/jpeg", 0.75);
+        } catch (_) {}
       }
       const lprCam = camerasCache.find((c) => c.role === "lpr");
       try {
@@ -3283,37 +3332,51 @@
 
     document.getElementById("startFaceGateBtn").addEventListener("click", async () => {
       const banner = document.getElementById("faceGateBanner");
+      const faceCam = camerasCache.find((c) => c.role === "face");
+      const useLiveBridgeImg = Boolean(faceCam && faceCam.live);
       banner.className = "banner ok show";
-      banner.textContent = "Starting Facial Recognition camera & AI models...";
+      banner.textContent = useLiveBridgeImg
+        ? "Starting Live Face Recognition on your Wyze/IP camera feed..."
+        : "Starting Facial Recognition camera & AI models...";
       try {
-        faceGateStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 480 } }, audio: false });
         const vid = document.getElementById("faceGateVideo");
-        document.getElementById("faceCamPlaceholder").style.display = "none";
-        vid.srcObject = faceGateStream;
-        vid.style.display = "block";
-        await vid.play();
+        const fimg = document.getElementById("faceGateImg");
+        if (!useLiveBridgeImg) {
+          faceGateStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 480 } }, audio: false });
+          fimg.style.display = "none";
+          document.getElementById("faceCamPlaceholder").style.display = "none";
+          vid.srcObject = faceGateStream;
+          vid.style.display = "block";
+          await vid.play();
+        }
         document.getElementById("startFaceGateBtn").style.display = "none";
         document.getElementById("stopFaceGateBtn").style.display = "inline-flex";
         await ensureAdminFaceModels();
         banner.textContent = "Live Face Recognition active — scanning for residents & flagged visitors...";
 
         const snap = document.createElement("canvas");
-        snap.width = 280;
-        snap.height = 210;
+        snap.width = 320;
+        snap.height = 240;
         const sctx = snap.getContext("2d");
         let scanning = false;
         faceGateTimer = setInterval(async () => {
-          if (scanning || !faceGateStream || vid.readyState < 2) return;
+          if (scanning) return;
           if (Date.now() - faceGateLastMatchAt < 5000) return;
+          const srcEl = useLiveBridgeImg ? fimg : vid;
+          if (useLiveBridgeImg) {
+            if (!fimg || !fimg.complete || fimg.naturalWidth === 0) return;
+          } else {
+            if (!faceGateStream || vid.readyState < 2) return;
+          }
           scanning = true;
           try {
-            sctx.drawImage(vid, 0, 0, 280, 210);
+            sctx.drawImage(srcEl, 0, 0, 320, 240);
             const det = await window.faceapi
               .detectSingleFace(snap, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.72 }))
               .withFaceLandmarks()
               .withFaceDescriptor();
             if (isRealHumanFaceAdmin(det, 0.72)) {
-              const faceCam = camerasCache.find((c) => c.role === "face");
+              const curCam = camerasCache.find((c) => c.role === "face");
               const photoData = snap.toDataURL("image/jpeg", 0.74);
               const res = await fetch("/api/kiosk/face-identify", {
                 method: "POST",
@@ -3321,7 +3384,7 @@
                 body: JSON.stringify({
                   descriptor: Array.from(det.descriptor),
                   photo_data: photoData,
-                  auto_open_resident: faceCam ? Boolean(faceCam.auto_open) : true,
+                  auto_open_resident: curCam ? Boolean(curCam.auto_open) : true,
                 }),
               });
               const data = await res.json();

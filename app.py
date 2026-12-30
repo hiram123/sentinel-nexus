@@ -11,6 +11,7 @@ import os
 import re
 import socket
 import subprocess
+import time
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +28,7 @@ import whatsapp
 STATIC_DIR = Path(__file__).with_name("static")
 DEFAULT_PORT = int(os.getenv("PORT", "8080"))
 DEFAULT_GATE_DEVICE_KEY = "sentinel_gate_key"
+CAMERA_LIVE_FRAMES: dict[int, tuple[bytes, float]] = {}
 
 
 def get_public_base_url(headers: Any = None) -> str:
@@ -560,7 +562,34 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if path == "/api/cameras":
             if not self._require_auth():
                 return
-            self._send_json({"cameras": db.list_cameras()})
+            cams = db.list_cameras()
+            now_ts = time.time()
+            for c in cams:
+                entry = CAMERA_LIVE_FRAMES.get(int(c["id"]))
+                if entry and (now_ts - entry[1]) <= 20.0:
+                    c["live"] = True
+                    c["live_age_s"] = round(now_ts - entry[1], 1)
+                else:
+                    c["live"] = False
+                    c["live_age_s"] = None
+            self._send_json({"cameras": cams})
+            return
+
+        cam_live_match = re.fullmatch(r"/api/cameras/(\d+)/live\.jpg", path)
+        if cam_live_match:
+            if not self._require_auth():
+                return
+            entry = CAMERA_LIVE_FRAMES.get(int(cam_live_match.group(1)))
+            if not entry or (time.time() - entry[1]) > 30.0:
+                self._send_json({"error": "No live frame available."}, HTTPStatus.NOT_FOUND)
+                return
+            jpeg_bytes = entry[0]
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(jpeg_bytes)))
+            self.send_header("Cache-Control", "no-store, no-cache, max-age=0")
+            self.end_headers()
+            self.wfile.write(jpeg_bytes)
             return
 
         if path == "/api/plates":
@@ -649,6 +678,35 @@ class SentinelHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+
+        # Fast binary JPEG push from local RTSP/Wyze camera bridge (authenticated by GATE_DEVICE_KEY)
+        cam_push_match = re.fullmatch(r"/api/cameras/(\d+)/push-frame", path)
+        if cam_push_match:
+            qs = parse_qs(parsed.query)
+            key = (qs.get("key", [""])[0] or self.headers.get("X-Gate-Key") or "").strip()
+            expected_key = get_gate_device_key()
+            if not hmac.compare_digest(key, expected_key):
+                self._send_json({"error": "Invalid device key."}, HTTPStatus.UNAUTHORIZED)
+                return
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0 or length > 2 * 1024 * 1024:
+                self._send_json({"error": "Invalid frame size."}, HTTPStatus.BAD_REQUEST)
+                return
+            raw_bytes = self.rfile.read(length)
+            if (self.headers.get("Content-Type") or "").startswith("application/json"):
+                try:
+                    j = json.loads(raw_bytes.decode("utf-8"))
+                    b64 = str(j.get("photo_data") or "")
+                    if "," in b64:
+                        b64 = b64.split(",", 1)[1]
+                    raw_bytes = base64.b64decode(b64)
+                except Exception:
+                    self._send_json({"error": "Invalid JSON frame."}, HTTPStatus.BAD_REQUEST)
+                    return
+            cam_id = int(cam_push_match.group(1))
+            CAMERA_LIVE_FRAMES[cam_id] = (raw_bytes, time.time())
+            self._send_json({"ok": True, "camera_id": cam_id, "bytes": len(raw_bytes)})
+            return
 
         try:
             body = self._read_json_body()
