@@ -148,12 +148,16 @@ def analyze_vehicle_image(jpeg_bytes: bytes) -> dict[str, Any]:
     whatsapp.load_dotenv()
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
     prompt = (
-        "Analyze this security camera image of a vehicle. Reply ONLY with a single JSON object (no markdown) "
-        "with keys: make (brand like Toyota, Honda, Ford, or Unknown), model (like RAV4, Civic, F-150, or Unknown), "
-        "color (in Spanish like Blanco, Negro, Rojo, Gris, Azul, or Desconocido), "
-        "vehicle_type (SUV, Sedan, Pickup, Van, Moto, Camion, or Vehiculo), "
-        "plate_number (alphanumeric license plate if clearly readable, otherwise empty string), "
-        "detected (boolean true if a vehicle is visible)."
+        "You are an expert automotive forensics & ALPR analyst inspecting a security camera image of a vehicle in Puerto Rico / USA. "
+        "Carefully examine the front grille shape (e.g., Nissan V-Motion vs Toyota/Honda/Hyundai/Kia), hood creases, headlight/taillight geometry, "
+        "side window C-pillar line, rear trunk/bumper shape, and brand emblem before deciding the make and model. Do NOT confuse Nissan Versa with Toyota Yaris. "
+        "Reply ONLY with a single JSON object (no markdown) with keys: "
+        "make (exact brand like Nissan, Toyota, Honda, Ford, Hyundai, Kia, Chevrolet, or Desconocido), "
+        "model (exact model like Versa, Sentra, Corolla, Yaris, RAV4, Civic, F-150, or Desconocido), "
+        "color (in Spanish like Blanco, Negro, Rojo, Gris, Plata, Azul, or Desconocido), "
+        "vehicle_type (Sedan, SUV, Hatchback, Pickup, Van, Moto, Camion, or Vehiculo), "
+        "plate_number (exact alphanumeric license plate characters if clearly readable, otherwise empty string), "
+        "detected (boolean true if a vehicle is clearly visible)."
     )
 
     ollama_url = os.getenv("OLLAMA_URL", "").strip().rstrip("/")
@@ -1490,8 +1494,8 @@ class SentinelHandler(BaseHTTPRequestHandler):
             cam_id = body.get("camera_id")
             cam_id_int = int(cam_id) if cam_id not in (None, "") else None
             jpeg_bytes = b""
-            # Prefer full 1080p HD frame from live bridge buffer when available
-            if cam_id_int is not None:
+            # Prefer crisp zoomed vehicle/zone crop when sent; otherwise fall back to full 1080p live buffer
+            if cam_id_int is not None and not bool(body.get("use_crop", False)):
                 entry = CAMERA_LIVE_FRAMES.get(cam_id_int)
                 if entry and (time.time() - entry[1]) <= 20.0:
                     jpeg_bytes = entry[0]
@@ -1549,22 +1553,56 @@ class SentinelHandler(BaseHTTPRequestHandler):
 
                 vehicle_desc = ai_res.get("label") or ai_res.get("vehicle_type") or "Vehículo"
                 display_owner = f"{owner_name} • {vehicle_desc}" if owner_name else vehicle_desc
-                plog = db.create_plate_log(
-                    {
-                        "camera_id": cam_id_int,
-                        "plate_number": plate if len(plate) >= 2 else "SIN-TABLILLA",
+                norm_plate_val = plate if len(plate) >= 2 else "SIN-TABLILLA"
+                is_auto_scan = bool(body.get("auto_scan", False))
+                # Deduplicate parked / stationary vehicles on automatic scans (skip re-logging same car within 5 min)
+                duplicate_parked = False
+                if is_auto_scan:
+                    recent_logs = db.list_plate_logs(limit=6)
+                    now_dt = db.datetime.now(db.timezone.utc)
+                    for prev in recent_logs:
+                        if cam_id_int is not None and prev.get("camera_id") != cam_id_int:
+                            continue
+                        try:
+                            prev_dt = db.datetime.fromisoformat(str(prev.get("created_at") or "").replace("Z", "+00:00"))
+                            age_s = (now_dt - prev_dt).total_seconds()
+                        except Exception:
+                            age_s = 9999
+                        if age_s <= 300:
+                            same_plate = (norm_plate_val != "SIN-TABLILLA" and prev.get("plate_number") == norm_plate_val)
+                            same_car = (
+                                norm_plate_val == "SIN-TABLILLA"
+                                and (prev.get("owner_name") or "").strip().lower() == display_owner[:120].strip().lower()
+                            )
+                            if same_plate or same_car:
+                                duplicate_parked = True
+                                break
+
+                if duplicate_parked:
+                    ai_res["deduplicated"] = True
+                    plate_match = {
                         "match_status": match_status,
-                        "owner_name": display_owner[:120],
-                        "gate_opened": gate_opened,
-                        "photo_data": thumb_data,
+                        "owner_name": display_owner,
+                        "gate_opened": False,
+                        "deduplicated": True,
                     }
-                )
-                plate_match = {
-                    "match_status": match_status,
-                    "owner_name": display_owner,
-                    "gate_opened": gate_opened,
-                    "log_id": plog["id"],
-                }
+                else:
+                    plog = db.create_plate_log(
+                        {
+                            "camera_id": cam_id_int,
+                            "plate_number": norm_plate_val,
+                            "match_status": match_status,
+                            "owner_name": display_owner[:120],
+                            "gate_opened": gate_opened,
+                            "photo_data": thumb_data,
+                        }
+                    )
+                    plate_match = {
+                        "match_status": match_status,
+                        "owner_name": display_owner,
+                        "gate_opened": gate_opened,
+                        "log_id": plog["id"],
+                    }
             if cam_id_int is not None:
                 db.update_camera(
                     cam_id_int,

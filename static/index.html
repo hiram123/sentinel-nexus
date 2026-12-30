@@ -950,29 +950,35 @@
     }
     .cam-ctrl-btn,
     .cam-fs-btn {
-      background: rgba(2, 6, 23, 0.82);
-      color: #f8fafc;
-      border: 1px solid rgba(56, 189, 248, 0.55);
-      border-radius: 8px;
+      background: rgba(2, 6, 23, 0.86);
+      color: #e2e8f0;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 6px;
       padding: 5px 10px;
-      font-size: 0.76rem;
+      font-size: 0.7rem;
       font-weight: 700;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
       cursor: pointer;
-      backdrop-filter: blur(6px);
+      backdrop-filter: blur(8px);
+      transition: all 0.14s ease;
     }
     .cam-ctrl-btn:hover,
     .cam-fs-btn:hover {
-      background: rgba(14, 165, 233, 0.88);
-      color: #020617;
+      background: rgba(56, 189, 248, 0.22);
+      border-color: #38bdf8;
+      color: #fff;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
     }
     .cam-ctrl-btn.is-audio-on {
-      background: rgba(16, 185, 129, 0.9);
-      border-color: #6ee7b7;
-      color: #020617;
+      background: rgba(16, 185, 129, 0.24);
+      border-color: #34d399;
+      color: #a7f3d0;
+      box-shadow: 0 0 12px rgba(16, 185, 129, 0.35);
     }
     .cam-ctrl-btn.is-rec {
-      background: rgba(239, 68, 68, 0.94);
-      border-color: #fecaca;
+      background: rgba(220, 38, 38, 0.9);
+      border-color: #fca5a5;
       color: #fff;
       animation: pulseRec 1.1s infinite;
     }
@@ -983,24 +989,59 @@
       align-items: center;
     }
     .cam-tag-btn {
-      border: 1px solid var(--border);
-      background: rgba(15, 23, 42, 0.85);
-      color: #f8fafc;
-      border-radius: 8px;
-      padding: 5px 9px;
-      font-size: 0.74rem;
-      font-weight: 800;
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: linear-gradient(180deg, rgba(15, 23, 42, 0.92), rgba(2, 6, 23, 0.96));
+      color: #e2e8f0;
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 0.69rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
       cursor: pointer;
-      transition: transform 0.1s ease, filter 0.12s ease;
+      transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.1s ease, background 0.14s ease;
     }
-    .cam-tag-btn:hover { filter: brightness(1.18); transform: translateY(-1px); }
-    .cam-tag-btn.tag-suspicious { background: rgba(239, 68, 68, 0.22); border-color: #ef4444; color: #fecaca; }
-    .cam-tag-btn.tag-resident   { background: rgba(34, 197, 94, 0.2); border-color: #22c55e; color: #bbf7d0; }
-    .cam-tag-btn.tag-common     { background: rgba(56, 189, 248, 0.2); border-color: #38bdf8; color: #bae6fd; }
-    .cam-tag-btn.tag-dog        { background: rgba(251, 146, 60, 0.2); border-color: #fb923c; color: #fed7aa; }
-    .cam-tag-btn.tag-cat        { background: rgba(192, 132, 252, 0.2); border-color: #c084fc; color: #e9d5ff; }
-    .cam-tag-btn.tag-vehicle    { background: rgba(6, 182, 212, 0.22); border-color: #06b6d4; color: #a5f3fc; }
-    .cam-tag-btn.tag-active     { box-shadow: 0 0 0 2px #fff; filter: brightness(1.25); }
+    .cam-tag-btn::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--dot-clr, #64748b);
+      box-shadow: 0 0 8px var(--dot-clr, transparent);
+      flex-shrink: 0;
+    }
+    .cam-tag-btn:hover {
+      border-color: var(--dot-clr, #38bdf8);
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.22);
+      color: #fff;
+      transform: translateY(-1px);
+    }
+    .cam-tag-btn.tag-suspicious { --dot-clr: #ef4444; border-color: rgba(239, 68, 68, 0.45); color: #fecaca; }
+    .cam-tag-btn.tag-suspicious:hover { background: rgba(239, 68, 68, 0.18); box-shadow: 0 0 14px rgba(239, 68, 68, 0.35); }
+    .cam-tag-btn.tag-resident   { --dot-clr: #22c55e; border-color: rgba(34, 197, 94, 0.42); color: #bbf7d0; }
+    .cam-tag-btn.tag-resident:hover { background: rgba(34, 197, 94, 0.16); box-shadow: 0 0 14px rgba(34, 197, 94, 0.3); }
+    .cam-tag-btn.tag-common     { --dot-clr: #38bdf8; border-color: rgba(56, 189, 248, 0.42); color: #bae6fd; }
+    .cam-tag-btn.tag-common:hover { background: rgba(56, 189, 248, 0.16); }
+    .cam-tag-btn.tag-vehicle    { --dot-clr: #06b6d4; border-color: rgba(6, 182, 212, 0.45); color: #a5f3fc; }
+    .cam-tag-btn.tag-vehicle:hover { background: rgba(6, 182, 212, 0.18); box-shadow: 0 0 14px rgba(6, 182, 212, 0.3); }
+    .cam-tag-btn.tag-dog        { --dot-clr: #fb923c; border-color: rgba(251, 146, 60, 0.42); color: #fed7aa; }
+    .cam-tag-btn.tag-dog:hover { background: rgba(251, 146, 60, 0.16); }
+    .cam-tag-btn.tag-cat        { --dot-clr: #c084fc; border-color: rgba(192, 132, 252, 0.42); color: #e9d5ff; }
+    .cam-tag-btn.tag-cat:hover { background: rgba(192, 132, 252, 0.16); }
+    .cam-tag-btn.tag-zone       { --dot-clr: #facc15; border-color: rgba(250, 204, 21, 0.45); color: #fef08a; }
+    .cam-tag-btn.tag-zone:hover { background: rgba(250, 204, 21, 0.16); box-shadow: 0 0 14px rgba(250, 204, 21, 0.28); }
+    .cam-stage.is-drawing-zone {
+      cursor: crosshair !important;
+      border-color: #facc15 !important;
+      box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.55);
+    }
+    .cam-tag-btn.tag-active     { box-shadow: 0 0 0 1px var(--dot-clr, #38bdf8), 0 0 14px rgba(56, 189, 248, 0.35); color: #fff; background: rgba(30, 41, 59, 0.95); }
+    .cam-tag-btn.tag-off        { opacity: 0.42; filter: grayscale(0.6); }
+    .cam-tag-btn.tag-off::before { box-shadow: none; opacity: 0.45; }
     .cam-box-popover {
       position: absolute;
       z-index: 10;
@@ -1481,9 +1522,9 @@
     <!-- GATE CAMERAS VIEW (LPR LICENSE PLATES + FACIAL RECOGNITION) -->
     <section id="view-cameras" class="view">
       <div class="toolbar" style="justify-content:space-between; align-items:center;">
-        <h2 style="font-size:1.08rem;">Gate Entrance Cameras — License Plates (LPR) &amp; Facial Recognition</h2>
+        <h2 style="font-size:1.05rem; letter-spacing:0.04em; text-transform:uppercase;">Gate Cameras — LPR &amp; Facial AI Command</h2>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn btn-ghost btn-sm" id="muteAllCamsBtn" onclick="muteAllCameras()">🔇 Mute All</button>
+          <button class="btn btn-ghost btn-sm" id="muteAllCamsBtn" onclick="muteAllCameras()">MUTE ALL</button>
           <button class="btn btn-primary btn-sm" id="addCameraBtn">+ Add Camera</button>
           <button class="btn btn-ghost btn-sm" id="refreshCamerasBtn">Refresh</button>
         </div>
@@ -1496,7 +1537,7 @@
         <div class="card" style="border-color:rgba(56, 189, 248, 0.45);">
           <div class="card-head">
             <div>
-              <div class="card-title">🚗 Cámara 1 — Tablillas (LPR)</div>
+              <div class="card-title" style="letter-spacing:0.04em; text-transform:uppercase; font-size:0.95rem;">CAM 01 — TABLILLAS (LPR)</div>
               <div class="meta-line" id="lprCamSubtitle">Main Entrance Lane • Ready to connect</div>
             </div>
             <span class="badge" id="lprCamBadge">LPR READY</span>
@@ -1504,43 +1545,46 @@
           <div class="cam-select-bar">
             <select id="lprCamSelect" aria-label="Select camera for Monitor 1"></select>
           </div>
-          <div class="cam-stage" id="lprCamStage" title="Pinch / Scroll to zoom • Double-click or button for Full Screen">
+          <div class="cam-stage" id="lprCamStage" title="Pinch / Scroll to zoom • Click box to lock &amp; record">
             <div class="cam-zoom-layer" id="lprZoomLayer">
               <video id="lprLiveVideo" autoplay playsinline muted></video>
               <img id="lprLiveImg" alt="LPR Camera Stream" />
               <canvas class="cam-overlay" id="lprOverlayCanvas" width="640" height="360"></canvas>
             </div>
             <div class="cam-controls-overlay" onclick="event.stopPropagation()">
-              <button type="button" class="cam-ctrl-btn" id="lprAudioBtn" onclick="toggleCameraAudio('lpr')" title="Listen to this camera only (mutes others)">🔇</button>
-              <button type="button" class="cam-ctrl-btn" id="lprRecBtn" onclick="toggleCameraRecord('lpr')" title="Record live video event">⏺ Rec</button>
+              <button type="button" class="cam-ctrl-btn" id="lprAudioBtn" onclick="toggleCameraAudio('lpr')" title="Listen to this camera only (mutes others)">AUDIO OFF</button>
+              <button type="button" class="cam-ctrl-btn" id="lprRecBtn" onclick="toggleCameraRecord('lpr')" title="Record live video event">REC</button>
               <button type="button" class="cam-ctrl-btn" onclick="stepCamZoom('lprCamStage', -0.5)" title="Zoom Out">−</button>
               <button type="button" class="cam-ctrl-btn" id="lprZoomLabel" onclick="resetCamZoom('lprCamStage')" title="Reset Zoom">1.0x</button>
               <button type="button" class="cam-ctrl-btn" onclick="stepCamZoom('lprCamStage', 0.5)" title="Zoom In">+</button>
-              <button type="button" class="cam-fs-btn" onclick="toggleCameraFullscreen('lprCamStage')">⛶ Full Screen</button>
+              <button type="button" class="cam-fs-btn" onclick="toggleCameraFullscreen('lprCamStage')">FULLSCREEN</button>
             </div>
             <div class="cam-box-popover" id="lprBoxPopover" onclick="event.stopPropagation()"></div>
             <div class="cam-fs-quicktags" onclick="event.stopPropagation()">
-              <button type="button" class="cam-tag-btn tag-suspicious" onclick="quickTagAndRecord('lpr', 'suspicious', true)">🚨 Sospechoso + Rec</button>
-              <button type="button" class="cam-tag-btn tag-resident" onclick="quickTagAndRecord('lpr', 'resident', false)">🟢 Residente</button>
-              <button type="button" class="cam-tag-btn tag-common" onclick="quickTagAndRecord('lpr', 'common', false)">🔵 Persona Común</button>
-              <button type="button" class="cam-tag-btn tag-dog" onclick="quickTagAndRecord('lpr', 'dog', true)">🐕 Perro + Rec</button>
-              <button type="button" class="cam-tag-btn tag-cat" onclick="quickTagAndRecord('lpr', 'cat', true)">🐈 Gato + Rec</button>
-              <button type="button" class="cam-tag-btn tag-vehicle" onclick="quickTagAndRecord('lpr', 'vehicle', true)">🚗 Vehículo + Rec</button>
-              <button type="button" class="cam-tag-btn" onclick="unlockCamTag('lpr')">🔓 Unlock</button>
+              <button type="button" class="cam-tag-btn tag-suspicious" data-cam-filter="lpr:suspicious" onclick="toggleCamFilter('lpr', 'suspicious')">SOSPECHOSO</button>
+              <button type="button" class="cam-tag-btn tag-resident" data-cam-filter="lpr:resident" onclick="toggleCamFilter('lpr', 'resident')">RESIDENTE</button>
+              <button type="button" class="cam-tag-btn tag-common" data-cam-filter="lpr:common" onclick="toggleCamFilter('lpr', 'common')">PERSONA COMÚN</button>
+              <button type="button" class="cam-tag-btn tag-vehicle" data-cam-filter="lpr:vehicle" onclick="toggleCamFilter('lpr', 'vehicle')">VEHÍCULO</button>
+              <button type="button" class="cam-tag-btn tag-dog" data-cam-filter="lpr:dog" onclick="toggleCamFilter('lpr', 'dog')">PERRO</button>
+              <button type="button" class="cam-tag-btn tag-cat" data-cam-filter="lpr:cat" onclick="toggleCamFilter('lpr', 'cat')">GATO</button>
+              <button type="button" class="cam-tag-btn tag-zone" onclick="toggleDrawZoneMode('lpr')">DIBUJAR ZONA</button>
             </div>
             <div class="cam-placeholder" id="lprCamPlaceholder">
               Conecte una cámara IP (URL HTTP/MJPEG/RTSP) o use una cámara USB/Local para leer tablillas en la entrada.
             </div>
           </div>
           <div class="cam-tag-bar">
-            <button type="button" class="cam-tag-btn tag-suspicious" id="lprTagSuspBtn" onclick="quickTagAndRecord('lpr', 'suspicious', true)">🚨 Sospechoso + Rec</button>
-            <button type="button" class="cam-tag-btn tag-resident" id="lprTagResBtn" onclick="quickTagAndRecord('lpr', 'resident', false)">🟢 Residente + Save</button>
-            <button type="button" class="cam-tag-btn tag-common" id="lprTagComBtn" onclick="quickTagAndRecord('lpr', 'common', false)">🔵 Persona Común</button>
-            <button type="button" class="cam-tag-btn tag-vehicle" id="lprTagVehBtn" onclick="quickTagAndRecord('lpr', 'vehicle', true)">🚗 Vehículo + Rec</button>
-            <button type="button" class="cam-tag-btn tag-vehicle" id="lprAiBrandBtn" onclick="analyzeVehicleBrand('lpr')">🔍 IA Marca y Tablilla</button>
-            <button type="button" class="cam-tag-btn tag-dog" onclick="quickTagAndRecord('lpr', 'dog', true)">🐕 Perro</button>
-            <button type="button" class="cam-tag-btn tag-cat" onclick="quickTagAndRecord('lpr', 'cat', true)">🐈 Gato</button>
-            <button type="button" class="cam-tag-btn" id="lprUnlockTagBtn" style="display:none;" onclick="unlockCamTag('lpr')">🔓 Unlock</button>
+            <button type="button" class="cam-tag-btn tag-suspicious" data-cam-filter="lpr:suspicious" onclick="toggleCamFilter('lpr', 'suspicious')" title="Mostrar/ocultar cuadros de Sospechoso">SOSPECHOSO</button>
+            <button type="button" class="cam-tag-btn tag-resident" data-cam-filter="lpr:resident" onclick="toggleCamFilter('lpr', 'resident')" title="Mostrar/ocultar cuadros de Residente">RESIDENTE</button>
+            <button type="button" class="cam-tag-btn tag-common" data-cam-filter="lpr:common" onclick="toggleCamFilter('lpr', 'common')" title="Mostrar/ocultar cuadros de Persona Común">PERSONA COMÚN</button>
+            <button type="button" class="cam-tag-btn tag-vehicle" data-cam-filter="lpr:vehicle" onclick="toggleCamFilter('lpr', 'vehicle')" title="Mostrar/ocultar cuadros de Vehículo">VEHÍCULO</button>
+            <button type="button" class="cam-tag-btn tag-dog" data-cam-filter="lpr:dog" onclick="toggleCamFilter('lpr', 'dog')" title="Mostrar/ocultar cuadros de Perro">PERRO</button>
+            <button type="button" class="cam-tag-btn tag-cat" data-cam-filter="lpr:cat" onclick="toggleCamFilter('lpr', 'cat')" title="Mostrar/ocultar cuadros de Gato">GATO</button>
+            <button type="button" class="cam-tag-btn tag-vehicle" id="lprAiBrandBtn" onclick="analyzeVehicleBrand('lpr', false)">AI MARCA / TABLILLA</button>
+            <button type="button" class="cam-tag-btn tag-zone" id="lprDrawZoneBtn" onclick="toggleDrawZoneMode('lpr')">DIBUJAR ZONA</button>
+            <button type="button" class="cam-tag-btn tag-suspicious" id="lprTrackTargetBtn" onclick="toggleTrackTargetMode('lpr')" title="Dibuja un recuadro sobre una persona para seguirla y marcarla">FLAG &amp; FOLLOW</button>
+            <button type="button" class="cam-tag-btn" id="lprClearZoneBtn" style="display:none;" onclick="clearCamZone('lpr')">BORRAR ZONA</button>
+            <button type="button" class="cam-tag-btn" id="lprUnlockTagBtn" style="display:none;" onclick="unlockCamTag('lpr')">UNLOCK</button>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="btn btn-primary btn-sm" id="startLprLocalBtn">Start Local/USB Cam</button>
@@ -1558,7 +1602,7 @@
         <div class="card" style="border-color:rgba(16, 185, 129, 0.45);">
           <div class="card-head">
             <div>
-              <div class="card-title">🧠 Cámara 2 — Reconocimiento Facial</div>
+              <div class="card-title" style="letter-spacing:0.04em; text-transform:uppercase; font-size:0.95rem;">CAM 02 — FACIAL AI</div>
               <div class="meta-line" id="faceCamSubtitle">Main Entrance Kiosk • Live Face ID</div>
             </div>
             <span class="badge badge-active" id="faceCamBadge">FACE AI</span>
@@ -1566,43 +1610,46 @@
           <div class="cam-select-bar">
             <select id="faceCamSelect" aria-label="Select camera for Monitor 2"></select>
           </div>
-          <div class="cam-stage" id="faceCamStage" title="Pinch / Scroll to zoom • Double-click or button for Full Screen">
+          <div class="cam-stage" id="faceCamStage" title="Pinch / Scroll to zoom • Click box to lock &amp; record">
             <div class="cam-zoom-layer" id="faceZoomLayer">
               <video id="faceGateVideo" autoplay playsinline muted></video>
               <img id="faceGateImg" alt="Face Camera Stream" />
               <canvas class="cam-overlay" id="faceOverlayCanvas" width="640" height="360"></canvas>
             </div>
             <div class="cam-controls-overlay" onclick="event.stopPropagation()">
-              <button type="button" class="cam-ctrl-btn" id="faceAudioBtn" onclick="toggleCameraAudio('face')" title="Listen to this camera only (mutes others)">🔇</button>
-              <button type="button" class="cam-ctrl-btn" id="faceRecBtn" onclick="toggleCameraRecord('face')" title="Record live video event">⏺ Rec</button>
+              <button type="button" class="cam-ctrl-btn" id="faceAudioBtn" onclick="toggleCameraAudio('face')" title="Listen to this camera only (mutes others)">AUDIO OFF</button>
+              <button type="button" class="cam-ctrl-btn" id="faceRecBtn" onclick="toggleCameraRecord('face')" title="Record live video event">REC</button>
               <button type="button" class="cam-ctrl-btn" onclick="stepCamZoom('faceCamStage', -0.5)" title="Zoom Out">−</button>
               <button type="button" class="cam-ctrl-btn" id="faceZoomLabel" onclick="resetCamZoom('faceCamStage')" title="Reset Zoom">1.0x</button>
               <button type="button" class="cam-ctrl-btn" onclick="stepCamZoom('faceCamStage', 0.5)" title="Zoom In">+</button>
-              <button type="button" class="cam-fs-btn" onclick="toggleCameraFullscreen('faceCamStage')">⛶ Full Screen</button>
+              <button type="button" class="cam-fs-btn" onclick="toggleCameraFullscreen('faceCamStage')">FULLSCREEN</button>
             </div>
             <div class="cam-box-popover" id="faceBoxPopover" onclick="event.stopPropagation()"></div>
             <div class="cam-fs-quicktags" onclick="event.stopPropagation()">
-              <button type="button" class="cam-tag-btn tag-suspicious" onclick="quickTagAndRecord('face', 'suspicious', true)">🚨 Sospechoso + Rec</button>
-              <button type="button" class="cam-tag-btn tag-resident" onclick="quickTagAndRecord('face', 'resident', false)">🟢 Residente</button>
-              <button type="button" class="cam-tag-btn tag-common" onclick="quickTagAndRecord('face', 'common', false)">🔵 Persona Común</button>
-              <button type="button" class="cam-tag-btn tag-dog" onclick="quickTagAndRecord('face', 'dog', true)">🐕 Perro + Rec</button>
-              <button type="button" class="cam-tag-btn tag-cat" onclick="quickTagAndRecord('face', 'cat', true)">🐈 Gato + Rec</button>
-              <button type="button" class="cam-tag-btn tag-vehicle" onclick="quickTagAndRecord('face', 'vehicle', true)">🚗 Vehículo + Rec</button>
-              <button type="button" class="cam-tag-btn" onclick="unlockCamTag('face')">🔓 Unlock</button>
+              <button type="button" class="cam-tag-btn tag-suspicious" data-cam-filter="face:suspicious" onclick="toggleCamFilter('face', 'suspicious')">SOSPECHOSO</button>
+              <button type="button" class="cam-tag-btn tag-resident" data-cam-filter="face:resident" onclick="toggleCamFilter('face', 'resident')">RESIDENTE</button>
+              <button type="button" class="cam-tag-btn tag-common" data-cam-filter="face:common" onclick="toggleCamFilter('face', 'common')">PERSONA COMÚN</button>
+              <button type="button" class="cam-tag-btn tag-vehicle" data-cam-filter="face:vehicle" onclick="toggleCamFilter('face', 'vehicle')">VEHÍCULO</button>
+              <button type="button" class="cam-tag-btn tag-dog" data-cam-filter="face:dog" onclick="toggleCamFilter('face', 'dog')">PERRO</button>
+              <button type="button" class="cam-tag-btn tag-cat" data-cam-filter="face:cat" onclick="toggleCamFilter('face', 'cat')">GATO</button>
+              <button type="button" class="cam-tag-btn tag-zone" onclick="toggleDrawZoneMode('face')">DIBUJAR ZONA</button>
             </div>
             <div class="cam-placeholder" id="faceCamPlaceholder">
               Active el monitor en vivo para reconocer rostros de residentes activos (apertura automática) y detectar visitantes en alerta.
             </div>
           </div>
           <div class="cam-tag-bar">
-            <button type="button" class="cam-tag-btn tag-suspicious" id="faceTagSuspBtn" onclick="quickTagAndRecord('face', 'suspicious', true)">🚨 Sospechoso + Rec</button>
-            <button type="button" class="cam-tag-btn tag-resident" id="faceTagResBtn" onclick="quickTagAndRecord('face', 'resident', false)">🟢 Residente + Save</button>
-            <button type="button" class="cam-tag-btn tag-common" id="faceTagComBtn" onclick="quickTagAndRecord('face', 'common', false)">🔵 Persona Común</button>
-            <button type="button" class="cam-tag-btn tag-vehicle" id="faceTagVehBtn" onclick="quickTagAndRecord('face', 'vehicle', true)">🚗 Vehículo + Rec</button>
-            <button type="button" class="cam-tag-btn tag-vehicle" id="faceAiBrandBtn" onclick="analyzeVehicleBrand('face')">🔍 IA Marca y Tablilla</button>
-            <button type="button" class="cam-tag-btn tag-dog" onclick="quickTagAndRecord('face', 'dog', true)">🐕 Perro</button>
-            <button type="button" class="cam-tag-btn tag-cat" onclick="quickTagAndRecord('face', 'cat', true)">🐈 Gato</button>
-            <button type="button" class="cam-tag-btn" id="faceUnlockTagBtn" style="display:none;" onclick="unlockCamTag('face')">🔓 Unlock</button>
+            <button type="button" class="cam-tag-btn tag-suspicious" data-cam-filter="face:suspicious" onclick="toggleCamFilter('face', 'suspicious')" title="Mostrar/ocultar cuadros de Sospechoso">SOSPECHOSO</button>
+            <button type="button" class="cam-tag-btn tag-resident" data-cam-filter="face:resident" onclick="toggleCamFilter('face', 'resident')" title="Mostrar/ocultar cuadros de Residente">RESIDENTE</button>
+            <button type="button" class="cam-tag-btn tag-common" data-cam-filter="face:common" onclick="toggleCamFilter('face', 'common')" title="Mostrar/ocultar cuadros de Persona Común">PERSONA COMÚN</button>
+            <button type="button" class="cam-tag-btn tag-vehicle" data-cam-filter="face:vehicle" onclick="toggleCamFilter('face', 'vehicle')" title="Mostrar/ocultar cuadros de Vehículo">VEHÍCULO</button>
+            <button type="button" class="cam-tag-btn tag-dog" data-cam-filter="face:dog" onclick="toggleCamFilter('face', 'dog')" title="Mostrar/ocultar cuadros de Perro">PERRO</button>
+            <button type="button" class="cam-tag-btn tag-cat" data-cam-filter="face:cat" onclick="toggleCamFilter('face', 'cat')" title="Mostrar/ocultar cuadros de Gato">GATO</button>
+            <button type="button" class="cam-tag-btn tag-vehicle" id="faceAiBrandBtn" onclick="analyzeVehicleBrand('face', false)">AI MARCA / TABLILLA</button>
+            <button type="button" class="cam-tag-btn tag-zone" id="faceDrawZoneBtn" onclick="toggleDrawZoneMode('face')">DIBUJAR ZONA</button>
+            <button type="button" class="cam-tag-btn tag-suspicious" id="faceTrackTargetBtn" onclick="toggleTrackTargetMode('face')" title="Dibuja un recuadro sobre una persona para seguirla y marcarla">FLAG &amp; FOLLOW</button>
+            <button type="button" class="cam-tag-btn" id="faceClearZoneBtn" style="display:none;" onclick="clearCamZone('face')">BORRAR ZONA</button>
+            <button type="button" class="cam-tag-btn" id="faceUnlockTagBtn" style="display:none;" onclick="unlockCamTag('face')">UNLOCK</button>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="btn btn-emerald btn-sm" id="startFaceGateBtn">Start Live Face Monitor</button>
@@ -1617,8 +1664,8 @@
       <div class="card" style="margin-bottom:16px; border-color:rgba(56, 189, 248, 0.35);">
         <div class="card-head" style="flex-wrap:wrap;">
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <h3 style="font-size:0.96rem;">🎯 Personalizar Cuadritos de Detección</h3>
-            <span class="badge" id="cocoAiStatusBadge">⏳ Cargando IA Personas/Carros...</span>
+            <h3 style="font-size:0.9rem; letter-spacing:0.06em; text-transform:uppercase;">HUD — PERSONALIZAR CUADROS DE DETECCIÓN</h3>
+            <span class="badge" id="cocoAiStatusBadge">AI INITIALIZING...</span>
           </div>
           <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; font-size:0.82rem;">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;">
@@ -2137,15 +2184,19 @@
     </div>
   </div>
 
-  <!-- FULL-SIZE PHOTO VIEWER LIGHTBOX -->
+  <!-- FULL-SIZE PHOTO VIEWER LIGHTBOX (FULL SCREEN + SAVE + EMAIL / SHARE) -->
   <div class="modal-backdrop" id="photoLightbox" style="z-index:70;">
-    <div class="modal" style="max-width:520px; text-align:center;">
-      <div class="modal-header">
+    <div class="modal" style="max-width:min(96vw, 1180px); width:96vw; text-align:center;">
+      <div class="modal-header" style="flex-wrap:wrap; gap:8px;">
         <h2 id="lightboxTitle" style="font-size:1.05rem;">Captured Photo</h2>
-        <button class="btn btn-ghost btn-sm" id="closeLightboxBtn">Close</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-emerald btn-sm" id="saveLightboxPhotoBtn">SAVE PHOTO</button>
+          <button type="button" class="btn btn-primary btn-sm" id="emailLightboxPhotoBtn">EMAIL / SHARE</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="closeLightboxBtn">CLOSE</button>
+        </div>
       </div>
-      <img id="lightboxImg" class="lightbox-img" alt="Full size photo" />
-      <div id="lightboxCaption" class="meta-line" style="margin-top:10px; font-size:0.84rem;"></div>
+      <img id="lightboxImg" class="lightbox-img" style="max-height:76vh; width:auto; max-width:100%; margin:0 auto;" alt="Full size photo" />
+      <div id="lightboxCaption" class="meta-line" style="margin-top:10px; font-size:0.86rem;"></div>
     </div>
   </div>
 
@@ -3508,16 +3559,55 @@
     });
 
     const photoLightbox = document.getElementById("photoLightbox");
+    let lightboxCurrent = { src: "", title: "Captured Photo", caption: "" };
+
     window.openPhotoLightbox = function(src, title, caption) {
       if (!src) return;
+      lightboxCurrent = { src, title: title || "Captured Photo", caption: caption || "" };
       document.getElementById("lightboxImg").src = src;
-      document.getElementById("lightboxTitle").textContent = title || "Captured Photo";
-      document.getElementById("lightboxCaption").textContent = caption || "";
+      document.getElementById("lightboxTitle").textContent = lightboxCurrent.title;
+      document.getElementById("lightboxCaption").textContent = lightboxCurrent.caption;
       photoLightbox.classList.add("open");
     };
     function closePhotoLightbox() {
       photoLightbox.classList.remove("open");
     }
+    window.downloadImageDataUrl = function(src, filenameBase) {
+      if (!src) return;
+      const safe = String(filenameBase || "Sentinel_Capture").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 60);
+      const a = document.createElement("a");
+      a.href = src;
+      a.download = `${safe}_${Date.now()}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    };
+    document.getElementById("saveLightboxPhotoBtn").addEventListener("click", () => {
+      window.downloadImageDataUrl(lightboxCurrent.src, lightboxCurrent.title);
+    });
+    document.getElementById("emailLightboxPhotoBtn").addEventListener("click", async () => {
+      if (!lightboxCurrent.src) return;
+      try {
+        const blob = await (await fetch(lightboxCurrent.src)).blob();
+        const safe = lightboxCurrent.title.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 50) || "Sentinel_Capture";
+        const file = new File([blob], `${safe}.jpg`, { type: blob.type || "image/jpeg" });
+        if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: `Sentinel Nexus — ${lightboxCurrent.title}`,
+            text: lightboxCurrent.caption || lightboxCurrent.title,
+            files: [file],
+          });
+          return;
+        }
+      } catch (_) {}
+      // Fallback on desktop Chrome: download image + open Email composer pre-filled!
+      window.downloadImageDataUrl(lightboxCurrent.src, lightboxCurrent.title);
+      const subj = encodeURIComponent(`Sentinel Nexus Capture — ${lightboxCurrent.title}`);
+      const body = encodeURIComponent(
+        `Sentinel Nexus Security Capture\n\n${lightboxCurrent.title}\n${lightboxCurrent.caption}\n\n(The captured JPG photo has been saved to your Downloads folder — attach it to this email.)`
+      );
+      window.location.href = `mailto:?subject=${subj}&body=${body}`;
+    });
     document.getElementById("closeLightboxBtn").addEventListener("click", closePhotoLightbox);
     photoLightbox.addEventListener("click", (e) => { if (e.target === photoLightbox) closePhotoLightbox(); });
     document.getElementById("editFacePreview").addEventListener("click", function() {
@@ -3681,12 +3771,117 @@
       applyCamTransform(stageId);
     };
 
+    // ================= CUSTOM DRAWABLE DETECTION ZONES & FLAG-AND-FOLLOW TARGET TRACKING =================
+    let drawZoneModeRole = null; // "lpr" | "face" | null
+    let drawModeKind = "zone";   // "zone" | "target"
+    let zoneDraft = null;        // { role, kind, x0, y0, x1, y1 }
+    let camZones = (() => {
+      try { return JSON.parse(localStorage.getItem("sentinel_cam_zones") || "{}") || {}; }
+      catch (_) { return {}; }
+    })();
+
+    function saveCamZones() {
+      try { localStorage.setItem("sentinel_cam_zones", JSON.stringify(camZones)); } catch (_) {}
+      updateZoneButtonsUI();
+    }
+
+    function updateZoneButtonsUI() {
+      ["lpr", "face"].forEach((role) => {
+        const drawBtn = document.getElementById(role === "lpr" ? "lprDrawZoneBtn" : "faceDrawZoneBtn");
+        const trackBtn = document.getElementById(role === "lpr" ? "lprTrackTargetBtn" : "faceTrackTargetBtn");
+        const clrBtn = document.getElementById(role === "lpr" ? "lprClearZoneBtn" : "faceClearZoneBtn");
+        const stage = document.getElementById(role === "lpr" ? "lprCamStage" : "faceCamStage");
+        const drawingZone = drawZoneModeRole === role && drawModeKind === "zone";
+        const drawingTarget = drawZoneModeRole === role && drawModeKind === "target";
+        if (drawBtn) {
+          drawBtn.textContent = drawingZone ? "DRAG ZONE..." : (camZones[role] ? "EDIT ZONE" : "DIBUJAR ZONA");
+          drawBtn.classList.toggle("tag-active", drawingZone);
+        }
+        if (trackBtn) {
+          trackBtn.textContent = drawingTarget ? "DRAW ON TARGET..." : "FLAG & FOLLOW";
+          trackBtn.classList.toggle("tag-active", drawingTarget);
+        }
+        if (clrBtn) clrBtn.style.display = camZones[role] ? "inline-flex" : "none";
+        if (stage) stage.classList.toggle("is-drawing-zone", drawingZone || drawingTarget);
+      });
+    }
+
+    window.toggleDrawZoneMode = function(role) {
+      if (drawZoneModeRole === role && drawModeKind === "zone") {
+        drawZoneModeRole = null;
+      } else {
+        drawZoneModeRole = role;
+        drawModeKind = "zone";
+        resetCamZoom(role === "lpr" ? "lprCamStage" : "faceCamStage");
+        const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
+        if (banner) {
+          banner.className = "banner ok show";
+          banner.textContent = "DRAW ZONE: Click and drag on the live video to set your custom monitoring zone.";
+        }
+      }
+      zoneDraft = null;
+      updateZoneButtonsUI();
+    };
+
+    window.toggleTrackTargetMode = function(role) {
+      if (drawZoneModeRole === role && drawModeKind === "target") {
+        drawZoneModeRole = null;
+      } else {
+        drawZoneModeRole = role;
+        drawModeKind = "target";
+        resetCamZoom(role === "lpr" ? "lprCamStage" : "faceCamStage");
+        const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
+        if (banner) {
+          banner.className = "banner err show";
+          banner.textContent = "FLAG & FOLLOW: Drag a box around the specific person to lock onto and track them.";
+        }
+      }
+      zoneDraft = null;
+      updateZoneButtonsUI();
+    };
+
+    window.clearCamZone = function(role) {
+      delete camZones[role];
+      drawZoneModeRole = null;
+      zoneDraft = null;
+      saveCamZones();
+      const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
+      if (banner) {
+        banner.className = "banner ok show";
+        banner.textContent = "Zona personalizada borrada — vigilando toda la pantalla.";
+      }
+    };
+
+    function isBoxInsideZone(role, b) {
+      const z = camZones[role];
+      if (!z) return true;
+      const cx = b.nx + b.nw / 2;
+      const cy = b.ny + b.nh / 2;
+      // Match if center is inside zone OR strong overlap with zone
+      if (cx >= z.nx && cx <= z.nx + z.nw && cy >= z.ny && cy <= z.ny + z.nh) return true;
+      const ix0 = Math.max(b.nx, z.nx), iy0 = Math.max(b.ny, z.ny);
+      const ix1 = Math.min(b.nx + b.nw, z.nx + z.nw), iy1 = Math.min(b.ny + b.nh, z.ny + z.nh);
+      if (ix1 <= ix0 || iy1 <= iy0) return false;
+      const interArea = (ix1 - ix0) * (iy1 - iy0);
+      const boxArea = Math.max(0.0001, b.nw * b.nh);
+      return (interArea / boxArea) >= 0.35;
+    }
+
     function bindCamZoomGestures(stageId) {
       const stage = document.getElementById(stageId);
       const st = camZoomState[stageId];
       if (!stage || !st) return;
+      const role = stageId === "lprCamStage" ? "lpr" : "face";
       let dragging = false, moved = false, startX = 0, startY = 0, origTx = 0, origTy = 0;
       let pinchStartDist = 0, pinchStartScale = 1;
+
+      const stageNormPoint = (clientX, clientY) => {
+        const rect = stage.getBoundingClientRect();
+        return {
+          nx: Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width))),
+          ny: Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height))),
+        };
+      };
 
       stage.addEventListener("wheel", (e) => {
         e.preventDefault();
@@ -3695,13 +3890,62 @@
         applyCamTransform(stageId);
       }, { passive: false });
 
+      const finishDrawRect = () => {
+        if (!zoneDraft || zoneDraft.role !== role) return;
+        const kind = zoneDraft.kind || "zone";
+        const nx = Math.min(zoneDraft.x0, zoneDraft.x1);
+        const ny = Math.min(zoneDraft.y0, zoneDraft.y1);
+        const nw = Math.abs(zoneDraft.x1 - zoneDraft.x0);
+        const nh = Math.abs(zoneDraft.y1 - zoneDraft.y0);
+        zoneDraft = null;
+        if (nw < 0.04 || nh < 0.04) return;
+        drawZoneModeRole = null;
+        if (kind === "target") {
+          lockedCamTags[role] = {
+            category: "suspicious",
+            label: "TRACKING • FLAGGED",
+            nx, ny, nw, nh,
+            lockedAt: Date.now(),
+          };
+          const unlockBtn = document.getElementById(role === "lpr" ? "lprUnlockTagBtn" : "faceUnlockTagBtn");
+          if (unlockBtn) unlockBtn.style.display = "inline-flex";
+          captureAndSaveTaggedSnapshot(role, "suspicious", { nx, ny, nw, nh });
+          updateZoneButtonsUI();
+          const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
+          if (banner) {
+            banner.className = "banner err show";
+            banner.textContent = "TARGET LOCKED & TRACKING — following this specific person. Press REC if you want to record, or UNLOCK to release.";
+          }
+        } else {
+          camZones[role] = { nx, ny, nw, nh };
+          saveCamZones();
+          const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
+          if (banner) {
+            banner.className = "banner ok show";
+            banner.textContent = "CUSTOM ZONE SAVED — AI will only monitor inside your drawn rectangle.";
+          }
+        }
+      };
+
       stage.addEventListener("mousedown", (e) => {
-        if (e.target.closest(".cam-controls-overlay")) return;
+        if (e.target.closest(".cam-controls-overlay") || e.target.closest(".cam-box-popover") || e.target.closest(".cam-fs-quicktags")) return;
+        if (drawZoneModeRole === role) {
+          const pt = stageNormPoint(e.clientX, e.clientY);
+          zoneDraft = { role, kind: drawModeKind, x0: pt.nx, y0: pt.ny, x1: pt.nx, y1: pt.ny };
+          moved = true;
+          return;
+        }
         dragging = true; moved = false;
         startX = e.clientX; startY = e.clientY;
         origTx = st.tx; origTy = st.ty;
       });
       window.addEventListener("mousemove", (e) => {
+        if (zoneDraft && zoneDraft.role === role) {
+          const pt = stageNormPoint(e.clientX, e.clientY);
+          zoneDraft.x1 = pt.nx;
+          zoneDraft.y1 = pt.ny;
+          return;
+        }
         if (!dragging || st.scale <= 1) return;
         const dx = e.clientX - startX;
         const dy = e.clientY - startY;
@@ -3710,11 +3954,17 @@
         st.ty = origTy + dy;
         applyCamTransform(stageId);
       });
-      window.addEventListener("mouseup", () => { dragging = false; });
+      window.addEventListener("mouseup", () => {
+        if (zoneDraft && zoneDraft.role === role) {
+          finishDrawRect();
+          return;
+        }
+        dragging = false;
+      });
 
       stage.addEventListener("click", (e) => {
+        if (drawZoneModeRole === role) return;
         if (e.target.closest(".cam-controls-overlay") || e.target.closest(".cam-box-popover") || e.target.closest(".cam-fs-quicktags")) return;
-        const role = stageId === "lprCamStage" ? "lpr" : "face";
         const pop = document.getElementById(role === "lpr" ? "lprBoxPopover" : "faceBoxPopover");
         if (pop && pop.classList.contains("open")) {
           pop.classList.remove("open");
@@ -3736,6 +3986,7 @@
         moved = false;
       });
       stage.addEventListener("dblclick", (e) => {
+        if (drawZoneModeRole === role) return;
         if (e.target.closest(".cam-controls-overlay")) return;
         if (st.scale > 1.05) resetCamZoom(stageId);
         else toggleCameraFullscreen(stageId);
@@ -3743,7 +3994,13 @@
 
       const touchDist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
       stage.addEventListener("touchstart", (e) => {
-        if (e.target.closest(".cam-controls-overlay")) return;
+        if (e.target.closest(".cam-controls-overlay") || e.target.closest(".cam-box-popover") || e.target.closest(".cam-fs-quicktags")) return;
+        if (drawZoneModeRole === role && e.touches.length === 1) {
+          const pt = stageNormPoint(e.touches[0].clientX, e.touches[0].clientY);
+          zoneDraft = { role, kind: drawModeKind, x0: pt.nx, y0: pt.ny, x1: pt.nx, y1: pt.ny };
+          moved = true;
+          return;
+        }
         if (e.touches.length === 2) {
           pinchStartDist = touchDist(e.touches);
           pinchStartScale = st.scale;
@@ -3756,6 +4013,13 @@
       }, { passive: true });
       stage.addEventListener("touchmove", (e) => {
         if (e.target.closest(".cam-controls-overlay")) return;
+        if (zoneDraft && zoneDraft.role === role && e.touches.length === 1) {
+          e.preventDefault();
+          const pt = stageNormPoint(e.touches[0].clientX, e.touches[0].clientY);
+          zoneDraft.x1 = pt.nx;
+          zoneDraft.y1 = pt.ny;
+          return;
+        }
         if (e.touches.length === 2 && pinchStartDist > 0) {
           e.preventDefault();
           st.scale = Math.max(1, Math.min(6, pinchStartScale * (touchDist(e.touches) / pinchStartDist)));
@@ -3768,10 +4032,17 @@
           applyCamTransform(stageId);
         }
       }, { passive: false });
-      stage.addEventListener("touchend", () => { dragging = false; pinchStartDist = 0; });
+      stage.addEventListener("touchend", () => {
+        if (zoneDraft && zoneDraft.role === role) {
+          finishDrawRect();
+          return;
+        }
+        dragging = false; pinchStartDist = 0;
+      });
     }
     bindCamZoomGestures("lprCamStage");
     bindCamZoomGestures("faceCamStage");
+    updateZoneButtonsUI();
 
     // ================= SOLO LIVE CAMERA AUDIO (MUTE ALL / LISTEN ONE) =================
     let activeAudioRole = null; // "lpr" | "face" | null
@@ -3781,12 +4052,12 @@
       const faceBtn = document.getElementById("faceAudioBtn");
       if (lprBtn) {
         const on = activeAudioRole === "lpr";
-        lprBtn.textContent = on ? "🔊 Live" : "🔇";
+        lprBtn.textContent = on ? "AUDIO LIVE" : "AUDIO OFF";
         lprBtn.classList.toggle("is-audio-on", on);
       }
       if (faceBtn) {
         const on = activeAudioRole === "face";
-        faceBtn.textContent = on ? "🔊 Live" : "🔇";
+        faceBtn.textContent = on ? "AUDIO LIVE" : "AUDIO OFF";
         faceBtn.classList.toggle("is-audio-on", on);
       }
     }
@@ -3906,7 +4177,7 @@
         const secs = Math.floor((Date.now() - startedAt) / 1000);
         const mm = String(Math.floor(secs / 60)).padStart(2, "0");
         const ss = String(secs % 60).padStart(2, "0");
-        if (btn) btn.textContent = `⏹ ${mm}:${ss}`;
+        if (btn) btn.textContent = `STOP ${mm}:${ss}`;
       }, 500);
 
       mr.ondataavailable = (ev) => {
@@ -3917,7 +4188,7 @@
         clearInterval(tickTimer);
         camRecorders[role] = null;
         if (btn) {
-          btn.textContent = "⏺ Rec";
+          btn.textContent = "REC";
           btn.classList.remove("is-rec");
         }
         if (chunks.length) {
@@ -3941,7 +4212,7 @@
 
       camRecorders[role] = mr;
       if (btn) {
-        btn.textContent = "⏹ 00:00";
+        btn.textContent = "STOP 00:00";
         btn.classList.add("is-rec");
       }
       if (banner) {
@@ -3976,16 +4247,15 @@
       pop.style.top = `${top}px`;
       pop.innerHTML = `
         <div class="pop-title">
-          <span>🎯 Lock &amp; Save Box</span>
+          <span>CLASSIFY &amp; SAVE SNAPSHOT</span>
           <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px; font-size:0.7rem;" onclick="closeCamBoxPopover('${role}')">✕</button>
         </div>
-        <button type="button" class="cam-tag-btn tag-suspicious" onclick="applyBoxTagAndSave('${role}', 'suspicious', true)">🚨 Sospechoso + Grabar Video</button>
-        <button type="button" class="cam-tag-btn tag-resident" onclick="applyBoxTagAndSave('${role}', 'resident', false)">🟢 Residente + Guardar</button>
-        <button type="button" class="cam-tag-btn tag-common" onclick="applyBoxTagAndSave('${role}', 'common', false)">🔵 Persona Común + Guardar</button>
-        <button type="button" class="cam-tag-btn tag-vehicle" onclick="applyBoxTagAndSave('${role}', 'vehicle', true)">🚗 Vehículo + Grabar</button>
-        <button type="button" class="cam-tag-btn tag-dog" onclick="applyBoxTagAndSave('${role}', 'dog', true)">🐕 Perro + Grabar</button>
-        <button type="button" class="cam-tag-btn tag-cat" onclick="applyBoxTagAndSave('${role}', 'cat', true)">🐈 Gato + Grabar</button>
-        <button type="button" class="cam-tag-btn" onclick="closeCamBoxPopover('${role}'); toggleCameraFullscreen('${role === "lpr" ? "lprCamStage" : "faceCamStage"}')">⛶ Full Screen</button>
+        <button type="button" class="cam-tag-btn tag-suspicious" onclick="applyBoxTagAndSave('${role}', 'suspicious', false)">SOSPECHOSO • SAVE</button>
+        <button type="button" class="cam-tag-btn tag-resident" onclick="applyBoxTagAndSave('${role}', 'resident', false)">RESIDENTE • SAVE</button>
+        <button type="button" class="cam-tag-btn tag-common" onclick="applyBoxTagAndSave('${role}', 'common', false)">PERSONA COMÚN • SAVE</button>
+        <button type="button" class="cam-tag-btn tag-vehicle" onclick="applyBoxTagAndSave('${role}', 'vehicle', false)">VEHÍCULO • SAVE</button>
+        <button type="button" class="cam-tag-btn" onclick="closeCamBoxPopover('${role}'); toggleCameraRecord('${role}')">START / STOP REC</button>
+        <button type="button" class="cam-tag-btn" onclick="closeCamBoxPopover('${role}'); toggleCameraFullscreen('${role === "lpr" ? "lprCamStage" : "faceCamStage"}')">FULLSCREEN</button>
       `;
       pop.dataset.box = JSON.stringify({ nx: box.nx, ny: box.ny, nw: box.nw, nh: box.nh });
       pop.classList.add("open");
@@ -4113,41 +4383,100 @@
       }
     };
 
-    window.quickTagAndRecord = function(role, category, autoRecord) {
-      const boxes = renderedCamBoxes[role] || [];
-      const best = boxes.length ? boxes[boxes.length - 1] : { nx: 0.2, ny: 0.15, nw: 0.6, nh: 0.7 };
-      const pop = document.getElementById(role === "lpr" ? "lprBoxPopover" : "faceBoxPopover");
-      if (pop) pop.dataset.box = JSON.stringify({ nx: best.nx, ny: best.ny, nw: best.nw, nh: best.nh });
-      window.applyBoxTagAndSave(role, category, autoRecord);
+    // ================= PER-CAMERA CATEGORY FILTER TOGGLES (ON/OFF — NEVER AUTO-RECORDS!) =================
+    const DEFAULT_CAM_FILTERS = {
+      suspicious: true,
+      resident: true,
+      common: true,
+      vehicle: true,
+      dog: true,
+      cat: true,
+    };
+    let camFilters = (() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem("sentinel_cam_filters") || "null");
+        return {
+          lpr: Object.assign({}, DEFAULT_CAM_FILTERS, saved?.lpr || {}),
+          face: Object.assign({}, DEFAULT_CAM_FILTERS, saved?.face || {}),
+        };
+      } catch (_) {
+        return { lpr: Object.assign({}, DEFAULT_CAM_FILTERS), face: Object.assign({}, DEFAULT_CAM_FILTERS) };
+      }
+    })();
+
+    function updateCamFilterButtonsUI() {
+      document.querySelectorAll("[data-cam-filter]").forEach((btn) => {
+        const [role, cat] = (btn.dataset.camFilter || "").split(":");
+        const isOn = Boolean(camFilters[role]?.[cat]);
+        btn.classList.toggle("tag-active", isOn);
+        btn.classList.toggle("tag-off", !isOn);
+      });
+    }
+
+    window.toggleCamFilter = function(role, cat) {
+      if (!camFilters[role]) camFilters[role] = Object.assign({}, DEFAULT_CAM_FILTERS);
+      camFilters[role][cat] = !camFilters[role][cat];
+      try { localStorage.setItem("sentinel_cam_filters", JSON.stringify(camFilters)); } catch (_) {}
+      updateCamFilterButtonsUI();
+    };
+    updateCamFilterButtonsUI();
+
+    window.quickTagAndRecord = function(role, category) {
+      window.toggleCamFilter(role, category);
     };
 
-    window.analyzeVehicleBrand = async function(role) {
+    window.analyzeVehicleBrand = async function(role, isAutoScan = false) {
       const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
       const btn = document.getElementById(role === "lpr" ? "lprAiBrandBtn" : "faceAiBrandBtn");
       const assigned = getAssignedCameras();
       const cam = role === "lpr" ? assigned.lprCam : assigned.faceCam;
       const src = getSourceElForCam(role);
+      const z = camZones[role];
       let photoData = "";
+      let hiResCropData = "";
       if (src) {
         try {
+          const sw = src.naturalWidth || src.videoWidth || 640;
+          const sh = src.naturalHeight || src.videoHeight || 360;
+          // Prefer tight crop around the actual detected vehicle box (+12% padding) so brand emblems & plates are razor sharp!
+          const vehBox = (latestObjBoxes[role] || []).find((b) => b.category === "vehicle");
+          const roi = vehBox
+            ? {
+                nx: Math.max(0, vehBox.nx - 0.08),
+                ny: Math.max(0, vehBox.ny - 0.08),
+                nw: Math.min(1, vehBox.nw + 0.16),
+                nh: Math.min(1, vehBox.nh + 0.16),
+              }
+            : z;
+          const sx = roi ? Math.floor(roi.nx * sw) : 0;
+          const sy = roi ? Math.floor(roi.ny * sh) : 0;
+          const cw = roi ? Math.min(sw - sx, Math.max(180, Math.floor(roi.nw * sw))) : sw;
+          const ch = roi ? Math.min(sh - sy, Math.max(110, Math.floor(roi.nh * sh))) : sh;
           const c = document.createElement("canvas");
           c.width = 480;
-          c.height = 270;
-          c.getContext("2d").drawImage(src, 0, 0, 480, 270);
-          photoData = c.toDataURL("image/jpeg", 0.78);
+          c.height = Math.max(180, Math.round((ch / Math.max(1, cw)) * 480));
+          c.getContext("2d").drawImage(src, sx, sy, cw, ch, 0, 0, c.width, c.height);
+          photoData = c.toDataURL("image/jpeg", 0.80);
+          if (roi) {
+            const hc = document.createElement("canvas");
+            hc.width = Math.min(1280, Math.max(640, cw));
+            hc.height = Math.max(280, Math.round((ch / Math.max(1, cw)) * hc.width));
+            hc.getContext("2d").drawImage(src, sx, sy, cw, ch, 0, 0, hc.width, hc.height);
+            hiResCropData = hc.toDataURL("image/jpeg", 0.90);
+          }
         } catch (_) {}
       }
       if (!cam && !photoData) {
-        if (banner) {
+        if (banner && !isAutoScan) {
           banner.className = "banner err show";
           banner.textContent = "Connect a live camera first to analyze a vehicle.";
         }
         return;
       }
-      if (btn) { btn.disabled = true; btn.textContent = "🔍 Analizando..."; }
-      if (banner) {
+      if (btn && !isAutoScan) { btn.disabled = true; btn.textContent = "SCANNING AI..."; }
+      if (banner && !isAutoScan) {
         banner.className = "banner ok show";
-        banner.textContent = "🔍 Analizando marca, modelo, color y tablilla con IA en 1080p HD...";
+        banner.textContent = "Analyzing vehicle make, model, color & license plate in 1080p HD...";
       }
       try {
         const res = await fetch("/api/cameras/analyze-vehicle", {
@@ -4155,21 +4484,24 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             camera_id: cam ? cam.id : null,
-            photo_data: photoData,
+            use_crop: Boolean(hiResCropData),
+            photo_data: hiResCropData || photoData,
             thumb_data: photoData,
             auto_open: cam ? Boolean(cam.auto_open) : true,
+            auto_scan: isAutoScan,
           }),
         });
         const data = await res.json();
         if (!res.ok || !data.ok) {
-          if (banner) {
+          if (banner && !isAutoScan) {
             banner.className = "banner err show";
             banner.textContent = data.error || "No se pudo analizar el vehículo.";
           }
           return;
         }
+        if (data.deduplicated) return;
         const boxes = renderedCamBoxes[role] || [];
-        const best = boxes.length ? boxes[boxes.length - 1] : { nx: 0.12, ny: 0.18, nw: 0.76, nh: 0.64 };
+        const best = boxes.length ? boxes[boxes.length - 1] : (z || { nx: 0.12, ny: 0.18, nw: 0.76, nh: 0.64 });
         lockedCamTags[role] = {
           category: "vehicle",
           label: data.summary || data.label || "VEHÍCULO",
@@ -4194,12 +4526,12 @@
         }
         loadCamerasSection();
       } catch (err) {
-        if (banner) {
+        if (banner && !isAutoScan) {
           banner.className = "banner err show";
           banner.textContent = err.message || "Error analizando vehículo.";
         }
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = "🔍 IA Marca y Tablilla"; }
+        if (btn && !isAutoScan) { btn.disabled = false; btn.textContent = "AI MARCA / TABLILLA"; }
       }
     };
 
@@ -4383,7 +4715,24 @@
       }).join("");
     }
 
+    let plateLogsCache = [];
+
+    window.viewPlateLogPhoto = function(logId) {
+      const l = plateLogsCache.find((x) => x.id === logId);
+      if (!l || !l.photo_data) return;
+      const title = `${l.owner_name || "Vehicle"} (${l.plate_number})`;
+      const caption = `Plate: ${l.plate_number} • Status: ${l.match_status.replace(/_/g, " ").toUpperCase()} • ${formatPhotoDateTime(l.created_at)}`;
+      window.openPhotoLightbox(l.photo_data, title, caption);
+    };
+
+    window.savePlateLogPhoto = function(logId) {
+      const l = plateLogsCache.find((x) => x.id === logId);
+      if (!l || !l.photo_data) return;
+      window.downloadImageDataUrl(l.photo_data, `Vehicle_${l.plate_number}_${l.owner_name || ""}`);
+    };
+
     function renderPlateLogs(logs) {
+      plateLogsCache = logs || [];
       const list = document.getElementById("plateLogsList");
       if (!logs.length) {
         list.innerHTML = `<div class="empty">No license plate captures logged yet.</div>`;
@@ -4395,10 +4744,10 @@
           : l.match_status === "watchlist" ? "badge-watchlist" : "";
         return `
           <div class="card" style="padding:12px;">
-            <div class="card-head">
-              <div style="display:flex; gap:10px; align-items:center;">
-                ${l.photo_data ? `<img class="snap-thumb" style="width:54px; height:40px;" src="${l.photo_data}" alt="${esc(l.plate_number)}" onclick="openPhotoLightbox(this.src, 'Plate ${esc(l.plate_number)}', '${esc(formatPhotoDateTime(l.created_at))}')" />` : ""}
-                <div>
+            <div class="card-head" style="gap:8px; flex-wrap:wrap;">
+              <div style="display:flex; gap:10px; align-items:center; min-width:0; flex:1;">
+                ${l.photo_data ? `<img class="snap-thumb" style="width:84px; height:54px; cursor:pointer; flex-shrink:0;" src="${l.photo_data}" alt="${esc(l.plate_number)}" title="Click for Full Screen & Save" onclick="viewPlateLogPhoto(${l.id})" />` : ""}
+                <div style="min-width:0;">
                   <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                     <span class="plate-chip">${esc(l.plate_number)}</span>
                     <span class="badge ${badgeCls}">${esc(l.match_status.replace(/_/g, " ").toUpperCase())}</span>
@@ -4408,7 +4757,11 @@
                   </div>
                 </div>
               </div>
-              <button class="btn btn-danger btn-sm" onclick="deletePlateLogItem(${l.id})">×</button>
+              <div style="display:flex; gap:6px; flex-shrink:0;">
+                ${l.photo_data ? `<button class="btn btn-primary btn-sm" onclick="viewPlateLogPhoto(${l.id})" title="View Full Screen">VIEW</button>` : ""}
+                ${l.photo_data ? `<button class="btn btn-emerald btn-sm" onclick="savePlateLogPhoto(${l.id})" title="Save photo to computer">SAVE</button>` : ""}
+                <button class="btn btn-danger btn-sm" onclick="deletePlateLogItem(${l.id})" title="Delete">×</button>
+              </div>
             </div>
           </div>`;
       }).join("");
@@ -4506,6 +4859,7 @@
     let cocoLoading = false;
     let cocoBusy = false;
     let lastAutoVehicleAiAt = 0;
+    let lastAutoVehPos = null; // { cx, cy, nw, nh } — prevents re-scanning stationary parked cars!
     const latestObjBoxes = { lpr: [], face: [] };
     const cocoSnapCanvas = document.createElement("canvas");
     cocoSnapCanvas.width = 640;
@@ -4515,22 +4869,22 @@
     async function ensureCocoModel() {
       const badge = document.getElementById("cocoAiStatusBadge");
       if (cocoModel) {
-        if (badge) { badge.textContent = "🟢 IA Personas/Carros Activa"; badge.className = "badge badge-active"; }
+        if (badge) { badge.textContent = "AI ENGINE ONLINE"; badge.className = "badge badge-active"; }
         return cocoModel;
       }
       if (cocoLoading || !window.cocoSsd) return null;
       cocoLoading = true;
-      if (badge) badge.textContent = "⏳ Cargando IA Personas/Carros...";
+      if (badge) badge.textContent = "AI LOADING...";
       try {
         cocoModel = await window.cocoSsd.load({ base: "mobilenet_v2" });
-        if (badge) { badge.textContent = "🟢 IA Personas/Carros Activa"; badge.className = "badge badge-active"; }
+        if (badge) { badge.textContent = "AI ENGINE ONLINE"; badge.className = "badge badge-active"; }
       } catch (_) {
         try {
           cocoModel = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
-          if (badge) { badge.textContent = "🟢 IA Personas/Carros Activa"; badge.className = "badge badge-active"; }
+          if (badge) { badge.textContent = "AI ENGINE ONLINE"; badge.className = "badge badge-active"; }
         } catch (_) {
           cocoModel = null;
-          if (badge) badge.textContent = "⚠ IA Offline";
+          if (badge) badge.textContent = "AI OFFLINE";
         }
       } finally {
         cocoLoading = false;
@@ -4586,18 +4940,31 @@
           const preds = await model.detect(cocoSnapCanvas, 15, 0.28);
           const mapped = (preds || [])
             .map((p) => mapCocoPrediction(p, cocoSnapCanvas.width, cocoSnapCanvas.height))
-            .filter(Boolean);
+            .filter(Boolean)
+            .filter((b) => isBoxInsideZone(role, b));
           latestObjBoxes[role] = mapped;
 
-          // Auto-analyze vehicle Make/Model/Plate via Vision AI when Monitor 1 sees a vehicle (15s cooldown)
-          if (
-            role === "lpr" &&
-            hudCfg.autoVehicleAi &&
-            Date.now() - lastAutoVehicleAiAt > 15000 &&
-            mapped.some((m) => m.category === "vehicle" && m.nw >= 0.08)
-          ) {
-            lastAutoVehicleAiAt = Date.now();
-            window.analyzeVehicleBrand("lpr");
+          // Auto-analyze ONLY moving / newly arrived vehicles (ignores stationary parked cars!)
+          if (role === "lpr" && hudCfg.autoVehicleAi) {
+            const vehs = mapped.filter((m) => m.category === "vehicle" && m.nw >= 0.08);
+            if (!vehs.length) {
+              lastAutoVehPos = null;
+            } else if (Date.now() - lastAutoVehicleAiAt > 15000) {
+              const v = vehs[0];
+              const cx = v.nx + v.nw / 2;
+              const cy = v.ny + v.nh / 2;
+              const isParkedSameSpot = Boolean(
+                lastAutoVehPos &&
+                Math.abs(cx - lastAutoVehPos.cx) < 0.06 &&
+                Math.abs(cy - lastAutoVehPos.cy) < 0.06 &&
+                Math.abs(v.nw - lastAutoVehPos.nw) < 0.07
+              );
+              if (!isParkedSameSpot || (Date.now() - lastAutoVehicleAiAt > 300000)) {
+                lastAutoVehPos = { cx, cy, nw: v.nw, nh: v.nh };
+                lastAutoVehicleAiAt = Date.now();
+                window.analyzeVehicleBrand("lpr", true);
+              }
+            }
           }
 
           // When a person is spotted on EITHER camera, zoom-crop their upper body from full 1080p HD to check Face ID!
@@ -4825,7 +5192,42 @@
       ctx.clearRect(0, 0, ov.width, ov.height);
       const src = getSourceElForCam(role);
       const frameBoxes = [];
-      const motionBoxes = (src && hudCfg.showMotion) ? detectMotionBoxes(role, src) : [];
+      // Draw saved Custom Detection Zone (shaded mask outside zone + glowing active border)
+      const activeZone = (zoneDraft && zoneDraft.role === role)
+        ? {
+            nx: Math.min(zoneDraft.x0, zoneDraft.x1),
+            ny: Math.min(zoneDraft.y0, zoneDraft.y1),
+            nw: Math.abs(zoneDraft.x1 - zoneDraft.x0),
+            nh: Math.abs(zoneDraft.y1 - zoneDraft.y0),
+            draft: true,
+          }
+        : camZones[role];
+      if (activeZone && activeZone.nw > 0.01 && activeZone.nh > 0.01) {
+        const zx = activeZone.nx * ov.width;
+        const zy = activeZone.ny * ov.height;
+        const zw = activeZone.nw * ov.width;
+        const zh = activeZone.nh * ov.height;
+        ctx.save();
+        ctx.fillStyle = "rgba(2, 6, 23, 0.42)";
+        ctx.beginPath();
+        ctx.rect(0, 0, ov.width, ov.height);
+        ctx.rect(zx, zy, zw, zh);
+        ctx.fill("evenodd");
+        ctx.strokeStyle = activeZone.draft ? "#facc15" : "#38bdf8";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 6]);
+        ctx.strokeRect(zx, zy, zw, zh);
+        ctx.setLineDash([]);
+        ctx.fillStyle = activeZone.draft ? "#facc15" : "#38bdf8";
+        ctx.fillRect(zx, Math.max(0, zy - 20), 126, 20);
+        ctx.fillStyle = "#020617";
+        ctx.font = "800 11px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillText(activeZone.draft ? "DRAWING ZONE..." : "ACTIVE ZONE", zx + 6, Math.max(14, zy - 6));
+        ctx.restore();
+      }
+      const motionBoxes = (src && hudCfg.showMotion)
+        ? detectMotionBoxes(role, src).filter((b) => isBoxInsideZone(role, b))
+        : [];
       const now = Date.now();
       const objList = hudCfg.showObjects
         ? (latestObjBoxes[role] = (latestObjBoxes[role] || []).filter((ob) => now - ob.ts < 2800))
@@ -4858,15 +5260,19 @@
           drawHudBox(ctx, b.nx * ov.width, b.ny * ov.height, b.nw * ov.width, b.nh * ov.height, tagCfg.color, tagCfg.label, true);
         }
       }
+      const activeFilters = camFilters[role] || DEFAULT_CAM_FILTERS;
       for (const ob of objList) {
+        if (activeFilters[ob.category] === false) continue;
         frameBoxes.push({ nx: ob.nx, ny: ob.ny, nw: ob.nw, nh: ob.nh });
         const styleObj = hudCfg.override !== "auto" ? (hudCfg[hudCfg.override] || hudCfg.common) : (hudCfg[ob.category] || hudCfg.common);
         const txt = ob.customText ? `${styleObj.label} ${ob.customText}` : styleObj.label;
         drawHudBox(ctx, ob.nx * ov.width, ob.ny * ov.height, ob.nw * ov.width, ob.nh * ov.height, styleObj.color, txt, false);
       }
       for (const fb of faceList) {
+        const fCat = fb.category || "common";
+        if (activeFilters[fCat] === false) continue;
         frameBoxes.push({ nx: fb.nx, ny: fb.ny, nw: fb.nw, nh: fb.nh });
-        const styleObj = hudCfg.override !== "auto" ? (hudCfg[hudCfg.override] || hudCfg.common) : (hudCfg[fb.category || "common"] || hudCfg.common);
+        const styleObj = hudCfg.override !== "auto" ? (hudCfg[hudCfg.override] || hudCfg.common) : (hudCfg[fCat] || hudCfg.common);
         const txt = fb.customText ? `${styleObj.label}: ${fb.customText}` : styleObj.label;
         drawHudBox(ctx, fb.nx * ov.width, fb.ny * ov.height, fb.nw * ov.width, fb.nh * ov.height, styleObj.color, txt, false);
       }
@@ -4875,7 +5281,7 @@
         const recTag = camRecorders[role] ? " ● REC" : "";
         const lockText = lock.label || styleObj.label;
         frameBoxes.push({ nx: lock.nx, ny: lock.ny, nw: lock.nw, nh: lock.nh });
-        drawHudBox(ctx, lock.nx * ov.width, lock.ny * ov.height, lock.nw * ov.width, lock.nh * ov.height, styleObj.color, `🔒 ${lockText}${recTag}`, false);
+        drawHudBox(ctx, lock.nx * ov.width, lock.ny * ov.height, lock.nw * ov.width, lock.nh * ov.height, styleObj.color, `LOCKED • ${lockText}${recTag}`, false);
       }
       renderedCamBoxes[role] = frameBoxes;
     }
