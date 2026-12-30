@@ -185,8 +185,19 @@ def analyze_vehicle_image(jpeg_bytes: bytes) -> dict[str, Any]:
         raw_text = str(data.get("response") or "").strip()
     elif gemini_key:
         provider = "gemini-vision"
-        model = os.getenv("GEMINI_VISION_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+        preferred_env = os.getenv("GEMINI_VISION_MODEL", "").strip()
+        candidates_models = [
+            m
+            for m in (
+                preferred_env,
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+                "gemini-2.5-flash-lite",
+                "gemini-flash-latest",
+            )
+            if m
+        ]
+        # Auto-discover live models for this exact API key if static names 404
         payload = json.dumps(
             {
                 "contents": [
@@ -200,14 +211,65 @@ def analyze_vehicle_image(jpeg_bytes: bytes) -> dict[str, Any]:
                 "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
             }
         ).encode("utf-8")
-        req = urllib.request.Request(
-            url, data=payload, headers={"Content-Type": "application/json"}, method="POST"
-        )
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        cands = data.get("candidates") or []
-        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-        raw_text = str(parts[0].get("text") or "").strip() if parts else ""
+
+        def _call_gemini(model_id: str) -> str:
+            clean_id = model_id.removeprefix("models/")
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_id}:generateContent?key={gemini_key}"
+            req = urllib.request.Request(
+                url, data=payload, headers={"Content-Type": "application/json"}, method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            cands = data.get("candidates") or []
+            parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+            return str(parts[0].get("text") or "").strip() if parts else ""
+
+        last_err: Exception | None = None
+        for m_name in candidates_models:
+            try:
+                raw_text = _call_gemini(m_name)
+                if raw_text:
+                    provider = f"gemini:{m_name}"
+                    break
+            except urllib.error.HTTPError as exc:
+                last_err = exc
+                if exc.code != 404:
+                    err_body = exc.read().decode("utf-8", errors="ignore")[:240]
+                    raise RuntimeError(f"HTTP {exc.code}: {err_body or exc.reason}") from exc
+            except Exception as exc:
+                last_err = exc
+                break
+
+        if not raw_text:
+            # Query the key's live available models list and pick the best vision-capable model!
+            list_url = f"https://generativelanguage.googleapis.com/v1beta/models?key={gemini_key}"
+            with urllib.request.urlopen(list_url, timeout=15) as lresp:
+                ldata = json.loads(lresp.read().decode("utf-8"))
+            avail = [
+                m.get("name", "")
+                for m in (ldata.get("models") or [])
+                if "generateContent" in (m.get("supportedGenerationMethods") or [])
+                and "embedding" not in (m.get("name") or "").lower()
+                and "imagen" not in (m.get("name") or "").lower()
+                and "veo" not in (m.get("name") or "").lower()
+            ]
+            # Prefer flash / hydrogen / pro models
+            avail.sort(
+                key=lambda n: (
+                    0 if ("flash" in n.lower() or "hydrogen" in n.lower()) else (1 if "gemini" in n.lower() else 2),
+                    n,
+                )
+            )
+            for m_name in avail[:5]:
+                try:
+                    raw_text = _call_gemini(m_name)
+                    if raw_text:
+                        provider = f"gemini:{m_name.removeprefix('models/')}"
+                        break
+                except Exception as exc:
+                    last_err = exc
+            if not raw_text:
+                raise RuntimeError(f"No compatible Gemini vision model responded ({last_err})")
     else:
         return {
             "ok": False,
@@ -1454,12 +1516,16 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 self._send_json(ai_res, HTTPStatus.OK)
                 return
 
-            # If AI read a license plate, also verify it against authorized/blocked plates
+            # Always log analyzed vehicles (brand/model/color + plate if readable + clickable screenshot!)
             plate = ai_res.get("plate_number") or ""
             plate_match = None
-            if len(plate) >= 3:
-                rec = db.match_plate_number(plate)
-                match_status = "unknown"
+            thumb_data = db._sanitize_photo_data(body.get("thumb_data") or body.get("photo_data"))
+            if not thumb_data and len(jpeg_bytes) <= 220000:
+                thumb_data = "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes).decode("ascii")
+
+            if ai_res.get("detected") or len(plate) >= 3:
+                rec = db.match_plate_number(plate) if len(plate) >= 3 else None
+                match_status = "vehicle_ai" if len(plate) < 3 else "unknown"
                 owner_name = ""
                 gate_opened = False
                 if rec:
@@ -1480,20 +1546,22 @@ class SentinelHandler(BaseHTTPRequestHandler):
                         match_status = "watchlist"
                     else:
                         match_status = "known_visitor"
-                snap_b64 = "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes[:200000]).decode("ascii") if len(jpeg_bytes) <= 200000 else ""
+
+                vehicle_desc = ai_res.get("label") or ai_res.get("vehicle_type") or "Vehículo"
+                display_owner = f"{owner_name} • {vehicle_desc}" if owner_name else vehicle_desc
                 plog = db.create_plate_log(
                     {
                         "camera_id": cam_id_int,
-                        "plate_number": plate,
+                        "plate_number": plate if len(plate) >= 2 else "SIN-TABLILLA",
                         "match_status": match_status,
-                        "owner_name": owner_name or ai_res.get("label", ""),
+                        "owner_name": display_owner[:120],
                         "gate_opened": gate_opened,
-                        "photo_data": snap_b64,
+                        "photo_data": thumb_data,
                     }
                 )
                 plate_match = {
                     "match_status": match_status,
-                    "owner_name": owner_name,
+                    "owner_name": display_owner,
                     "gate_opened": gate_opened,
                     "log_id": plog["id"],
                 }

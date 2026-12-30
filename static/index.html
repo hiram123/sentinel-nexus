@@ -1616,13 +1616,19 @@
       <!-- CUSTOMIZE AI BOUNDING BOXES (MOTION + FACE + PETS & VEHICLES) -->
       <div class="card" style="margin-bottom:16px; border-color:rgba(56, 189, 248, 0.35);">
         <div class="card-head" style="flex-wrap:wrap;">
-          <h3 style="font-size:0.96rem;">🎯 Personalizar Cuadritos de Detección (Personas, Perros, Gatos, Vehículos y Movimiento)</h3>
-          <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; font-size:0.82rem;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <h3 style="font-size:0.96rem;">🎯 Personalizar Cuadritos de Detección</h3>
+            <span class="badge" id="cocoAiStatusBadge">⏳ Cargando IA Personas/Carros...</span>
+          </div>
+          <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; font-size:0.82rem;">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;">
-              <input type="checkbox" id="hudShowObjects" checked style="width:auto;" /> IA Objetos (Perro/Gato/Carro/Persona)
+              <input type="checkbox" id="hudShowObjects" checked style="width:auto;" /> IA Personas/Carros/Mascotas
             </label>
-            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;">
-              <input type="checkbox" id="hudShowMotion" checked style="width:auto;" /> Movimiento
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;" title="Analiza automáticamente la marca, modelo y tablilla cuando la cámara detecta un carro">
+              <input type="checkbox" id="hudAutoVehicleAi" checked style="width:auto;" /> Auto-IA Marca y Tablilla
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;" title="Desactivado por defecto para evitar falsas alarmas por viento o grama">
+              <input type="checkbox" id="hudShowMotion" style="width:auto;" /> Movimiento Crudo (Viento/Grama)
             </label>
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;">
               <input type="checkbox" id="hudShowFaces" checked style="width:auto;" /> Rostros
@@ -1703,7 +1709,7 @@
         </div>
 
         <div class="card">
-          <h3 style="font-size:0.96rem; margin-bottom:10px;">Recent License Plate Captures (LPR Log)</h3>
+          <h3 style="font-size:0.96rem; margin-bottom:10px;">Recent Vehicle Brand &amp; License Plate Captures (LPR Log)</h3>
           <div id="plateLogsList" class="log-list"></div>
         </div>
       </div>
@@ -4125,10 +4131,10 @@
       if (src) {
         try {
           const c = document.createElement("canvas");
-          c.width = 960;
-          c.height = 540;
-          c.getContext("2d").drawImage(src, 0, 0, 960, 540);
-          photoData = c.toDataURL("image/jpeg", 0.84);
+          c.width = 480;
+          c.height = 270;
+          c.getContext("2d").drawImage(src, 0, 0, 480, 270);
+          photoData = c.toDataURL("image/jpeg", 0.78);
         } catch (_) {}
       }
       if (!cam && !photoData) {
@@ -4150,6 +4156,7 @@
           body: JSON.stringify({
             camera_id: cam ? cam.id : null,
             photo_data: photoData,
+            thumb_data: photoData,
             auto_open: cam ? Boolean(cam.auto_open) : true,
           }),
         });
@@ -4422,10 +4429,11 @@
       if (ov) ov.getContext("2d").clearRect(0, 0, ov.width, ov.height);
     }
 
-    // ================= REAL-TIME MOTION + AI OBJECTS (PERRO/GATO/CARRO) + MULTI-FACE HUD =================
+    // ================= REAL-TIME AI OBJECTS (PERSONAS/CARROS/PERRO/GATO) + MULTI-FACE HUD =================
     const HUD_DEFAULTS = {
       showObjects: true,
-      showMotion: true,
+      autoVehicleAi: true,
+      showMotion: false,
       showFaces: true,
       override: "auto",
       resident:   { color: "#22c55e", label: "RESIDENTE" },
@@ -4439,10 +4447,10 @@
 
     function loadHudConfig() {
       try {
-        const saved = JSON.parse(localStorage.getItem("sentinel_hud_boxes") || "null");
+        const saved = JSON.parse(localStorage.getItem("sentinel_hud_boxes_v2") || "null");
         if (saved) return Object.assign({}, HUD_DEFAULTS, saved);
       } catch (_) {}
-      return HUD_DEFAULTS;
+      return Object.assign({}, HUD_DEFAULTS);
     }
 
     let hudCfg = loadHudConfig();
@@ -4450,8 +4458,9 @@
       const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
       const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = Boolean(val); };
       setChk("hudShowObjects", hudCfg.showObjects !== false);
-      setChk("hudShowMotion", hudCfg.showMotion);
-      setChk("hudShowFaces", hudCfg.showFaces);
+      setChk("hudAutoVehicleAi", hudCfg.autoVehicleAi !== false);
+      setChk("hudShowMotion", Boolean(hudCfg.showMotion));
+      setChk("hudShowFaces", hudCfg.showFaces !== false);
       setVal("hudOverrideMode", hudCfg.override || "auto");
       setVal("hudColorResident", (hudCfg.resident || HUD_DEFAULTS.resident).color);
       setVal("hudLabelResident", (hudCfg.resident || HUD_DEFAULTS.resident).label);
@@ -4471,7 +4480,8 @@
     function syncHudConfigFromInputs() {
       hudCfg = {
         showObjects: document.getElementById("hudShowObjects")?.checked ?? true,
-        showMotion: document.getElementById("hudShowMotion")?.checked ?? true,
+        autoVehicleAi: document.getElementById("hudAutoVehicleAi")?.checked ?? true,
+        showMotion: document.getElementById("hudShowMotion")?.checked ?? false,
         showFaces: document.getElementById("hudShowFaces")?.checked ?? true,
         override: document.getElementById("hudOverrideMode")?.value || "auto",
         resident:   { color: document.getElementById("hudColorResident")?.value || "#22c55e", label: (document.getElementById("hudLabelResident")?.value || "RESIDENTE").trim() || "RESIDENTE" },
@@ -4482,29 +4492,46 @@
         vehicle:    { color: document.getElementById("hudColorVehicle")?.value || "#06b6d4", label: (document.getElementById("hudLabelVehicle")?.value || "VEHÍCULO").trim() || "VEHÍCULO" },
         motion:     { color: document.getElementById("hudColorMotion")?.value || "#facc15", label: (document.getElementById("hudLabelMotion")?.value || "MOVIMIENTO").trim() || "MOVIMIENTO" },
       };
-      try { localStorage.setItem("sentinel_hud_boxes", JSON.stringify(hudCfg)); } catch (_) {}
+      try { localStorage.setItem("sentinel_hud_boxes_v2", JSON.stringify(hudCfg)); } catch (_) {}
     }
     applyHudConfigToInputs();
-    ["hudShowObjects","hudShowMotion","hudShowFaces","hudOverrideMode","hudColorResident","hudLabelResident","hudColorCommon","hudLabelCommon","hudColorSuspicious","hudLabelSuspicious","hudColorDog","hudLabelDog","hudColorCat","hudLabelCat","hudColorVehicle","hudLabelVehicle","hudColorMotion","hudLabelMotion"].forEach((id) => {
+    ["hudShowObjects","hudAutoVehicleAi","hudShowMotion","hudShowFaces","hudOverrideMode","hudColorResident","hudLabelResident","hudColorCommon","hudLabelCommon","hudColorSuspicious","hudLabelSuspicious","hudColorDog","hudLabelDog","hudColorCat","hudLabelCat","hudColorVehicle","hudLabelVehicle","hudColorMotion","hudLabelMotion"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.addEventListener("input", syncHudConfigFromInputs);
       if (el) el.addEventListener("change", syncHudConfigFromInputs);
     });
 
-    // Real-time COCO-SSD AI Object Detection (Dog, Cat, Person, Car, Truck, Motorcycle, Bird, etc.)
+    // Real-time COCO-SSD AI Object Detection (Full MobileNetV2 on stable snapshot canvas — ignores grass/wind!)
     let cocoModel = null;
     let cocoLoading = false;
     let cocoBusy = false;
+    let lastAutoVehicleAiAt = 0;
     const latestObjBoxes = { lpr: [], face: [] };
+    const cocoSnapCanvas = document.createElement("canvas");
+    cocoSnapCanvas.width = 640;
+    cocoSnapCanvas.height = 360;
+    const cocoSnapCtx = cocoSnapCanvas.getContext("2d");
 
     async function ensureCocoModel() {
-      if (cocoModel) return cocoModel;
+      const badge = document.getElementById("cocoAiStatusBadge");
+      if (cocoModel) {
+        if (badge) { badge.textContent = "🟢 IA Personas/Carros Activa"; badge.className = "badge badge-active"; }
+        return cocoModel;
+      }
       if (cocoLoading || !window.cocoSsd) return null;
       cocoLoading = true;
+      if (badge) badge.textContent = "⏳ Cargando IA Personas/Carros...";
       try {
-        cocoModel = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
+        cocoModel = await window.cocoSsd.load({ base: "mobilenet_v2" });
+        if (badge) { badge.textContent = "🟢 IA Personas/Carros Activa"; badge.className = "badge badge-active"; }
       } catch (_) {
-        cocoModel = null;
+        try {
+          cocoModel = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
+          if (badge) { badge.textContent = "🟢 IA Personas/Carros Activa"; badge.className = "badge badge-active"; }
+        } catch (_) {
+          cocoModel = null;
+          if (badge) badge.textContent = "⚠ IA Offline";
+        }
       } finally {
         cocoLoading = false;
       }
@@ -4551,19 +4578,111 @@
         for (const role of ["lpr", "face"]) {
           const src = getSourceElForCam(role);
           if (!src) continue;
-          const sw = src.naturalWidth || src.videoWidth || 640;
-          const sh = src.naturalHeight || src.videoHeight || 360;
-          if (!sw || !sh) continue;
-          const preds = await model.detect(src, 8, 0.42);
-          latestObjBoxes[role] = (preds || [])
-            .map((p) => mapCocoPrediction(p, sw, sh))
+          try {
+            cocoSnapCtx.drawImage(src, 0, 0, cocoSnapCanvas.width, cocoSnapCanvas.height);
+          } catch (_) {
+            continue;
+          }
+          const preds = await model.detect(cocoSnapCanvas, 15, 0.28);
+          const mapped = (preds || [])
+            .map((p) => mapCocoPrediction(p, cocoSnapCanvas.width, cocoSnapCanvas.height))
             .filter(Boolean);
+          latestObjBoxes[role] = mapped;
+
+          // Auto-analyze vehicle Make/Model/Plate via Vision AI when Monitor 1 sees a vehicle (15s cooldown)
+          if (
+            role === "lpr" &&
+            hudCfg.autoVehicleAi &&
+            Date.now() - lastAutoVehicleAiAt > 15000 &&
+            mapped.some((m) => m.category === "vehicle" && m.nw >= 0.08)
+          ) {
+            lastAutoVehicleAiAt = Date.now();
+            window.analyzeVehicleBrand("lpr");
+          }
+
+          // When a person is spotted on EITHER camera, zoom-crop their upper body from full 1080p HD to check Face ID!
+          if (hudCfg.showFaces && window.faceapi && Date.now() - (lastAutoPersonFaceAt[role] || 0) > 8000) {
+            const personBox = mapped.find((m) => m.category === "common" && m.nw >= 0.04 && m.nh >= 0.08);
+            if (personBox) {
+              lastAutoPersonFaceAt[role] = Date.now();
+              checkPersonCropFaceId(role, src, personBox);
+            }
+          }
         }
       } catch (_) {
       } finally {
         cocoBusy = false;
       }
-    }, 1200);
+    }, 900);
+
+    const lastAutoPersonFaceAt = { lpr: 0, face: 0 };
+
+    async function checkPersonCropFaceId(role, src, pBox) {
+      try {
+        await ensureAdminFaceModels();
+        const sw = src.naturalWidth || src.videoWidth || 640;
+        const sh = src.naturalHeight || src.videoHeight || 360;
+        const crop = document.createElement("canvas");
+        // Crop upper 65% of detected person with padding for sharpest distant face detection
+        const sx = Math.max(0, Math.floor((pBox.nx - 0.03) * sw));
+        const sy = Math.max(0, Math.floor((pBox.ny - 0.03) * sh));
+        const cw = Math.min(sw - sx, Math.max(96, Math.floor((pBox.nw + 0.06) * sw)));
+        const ch = Math.min(sh - sy, Math.max(96, Math.floor((pBox.nh * 0.68 + 0.06) * sh)));
+        crop.width = 320;
+        crop.height = Math.max(160, Math.round((ch / Math.max(1, cw)) * 320));
+        crop.getContext("2d").drawImage(src, sx, sy, cw, ch, 0, 0, crop.width, crop.height);
+
+        const det = await window.faceapi
+          .detectSingleFace(crop, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.48 }))
+          .withFaceLandmarks()
+          .withFaceDescriptor();
+        if (!det || !det.descriptor) return;
+
+        const photoData = crop.toDataURL("image/jpeg", 0.8);
+        const assigned = getAssignedCameras();
+        const cam = role === "lpr" ? assigned.lprCam : assigned.faceCam;
+        const res = await fetch("/api/kiosk/face-identify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            descriptor: Array.from(det.descriptor),
+            photo_data: photoData,
+            auto_open_resident: role === "face" && (cam ? Boolean(cam.auto_open) : true),
+          }),
+        });
+        const data = await res.json();
+        const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
+        let cat = "common";
+        let labelTxt = "ROSTRO DETECTADO";
+        if (data.matched && data.profile) {
+          const st = (data.profile.visitor_status || "normal").toLowerCase();
+          if (data.profile.role === "resident") {
+            cat = "resident";
+            labelTxt = `${data.profile.label} (${data.confidence}%)`;
+          } else if (["suspicious", "theft", "detained", "wanted", "watchlist"].includes(st)) {
+            cat = "suspicious";
+            labelTxt = `${st.toUpperCase()} — ${data.profile.label}`;
+            if (banner) {
+              banner.className = "banner err show";
+              banner.textContent = `🚨 ALERTA ${st.toUpperCase()}: ${data.profile.label} (${data.confidence}%)`;
+            }
+          } else {
+            cat = "common";
+            labelTxt = `${data.profile.label} (${data.confidence}%)`;
+          }
+        }
+        latestFaceBoxes = [{
+          role,
+          nx: pBox.nx,
+          ny: pBox.ny,
+          nw: pBox.nw,
+          nh: pBox.nh,
+          category: cat,
+          customText: labelTxt,
+          ts: Date.now(),
+        }];
+      } catch (_) {}
+    }
 
     function drawHudBox(ctx, x, y, w, h, color, labelText, dashed = false) {
       ctx.save();
@@ -4638,10 +4757,10 @@
           for (let y = y0; y < y1; y++) {
             const off = y * MW;
             for (let x = x0; x < x1; x++) {
-              if (Math.abs(gray[off + x] - st.prev[off + x]) > 26) changed++;
+              if (Math.abs(gray[off + x] - st.prev[off + x]) > 48) changed++;
             }
           }
-          if (changed >= 6) activeCells.push({ c, r });
+          if (changed >= 12) activeCells.push({ c, r });
         }
       }
       st.prev = gray;
@@ -4711,8 +4830,8 @@
       const objList = hudCfg.showObjects
         ? (latestObjBoxes[role] = (latestObjBoxes[role] || []).filter((ob) => now - ob.ts < 2800))
         : [];
-      const faceList = (includeFaces && hudCfg.showFaces)
-        ? (latestFaceBoxes = latestFaceBoxes.filter((fb) => now - fb.ts < 3000))
+      const faceList = hudCfg.showFaces
+        ? (latestFaceBoxes = latestFaceBoxes.filter((fb) => now - fb.ts < 3500)).filter((fb) => !fb.role || fb.role === role || (includeFaces && !fb.role))
         : [];
 
       // If user locked a tag (e.g., SOSPECHOSO) on a box, track the closest moving/detected box smoothly!
@@ -4733,7 +4852,7 @@
       }
 
       if (motionBoxes.length) {
-        const tagCfg = hudCfg.override !== "auto" ? (hudCfg[hudCfg.override] || hudCfg.motion) : hudCfg.motion;
+        const tagCfg = hudCfg.motion;
         for (const b of motionBoxes) {
           frameBoxes.push({ nx: b.nx, ny: b.ny, nw: b.nw, nh: b.nh });
           drawHudBox(ctx, b.nx * ov.width, b.ny * ov.height, b.nw * ov.width, b.nh * ov.height, tagCfg.color, tagCfg.label, true);
