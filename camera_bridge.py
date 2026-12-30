@@ -174,6 +174,18 @@ def push_frame(base_url: str, camera_id: int, key: str, jpeg_bytes: bytes, ctx: 
         resp.read()
 
 
+def push_audio(base_url: str, camera_id: int, key: str, mp3_bytes: bytes, ctx: ssl.SSLContext) -> None:
+    endpoint = f"{base_url.rstrip('/')}/api/cameras/{camera_id}/push-audio?key={urllib.parse.quote(key)}"
+    req = urllib.request.Request(
+        endpoint,
+        data=mp3_bytes,
+        method="POST",
+        headers={"Content-Type": "audio/mpeg"},
+    )
+    with urllib.request.urlopen(req, timeout=6, context=ctx) as resp:
+        resp.read()
+
+
 class CameraWorker:
     """Dedicated background worker pushing live JPEG frames for one camera."""
 
@@ -205,16 +217,68 @@ class CameraWorker:
         self.ssl_ctx = ssl_ctx
         self._stop = threading.Event()
         self._proc: subprocess.Popen[bytes] | None = None
+        self._audio_proc: subprocess.Popen[bytes] | None = None
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
-        if self._proc:
+        for p in (self._proc, self._audio_proc):
+            if p:
+                try:
+                    p.terminate()
+                except Exception:
+                    pass
+
+    def _run_audio(self, ffmpeg_input_url: str) -> None:
+        audio_cmd = [
+            self.ffmpeg_exe,
+            "-hide_banner",
+            "-loglevel", "error",
+            "-rtsp_transport", "tcp",
+            "-i", ffmpeg_input_url,
+            "-vn",
+            "-acodec", "libmp3lame",
+            "-b:a", "64k",
+            "-ar", "22050",
+            "-ac", "1",
+            "-f", "mp3",
+            "pipe:1",
+        ]
+        while not self._stop.is_set():
+            proc = None
             try:
-                self._proc.terminate()
+                proc = subprocess.Popen(audio_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+                self._audio_proc = proc
+                assert proc.stdout is not None
+                buf = bytearray()
+                pushed = 0
+                while not self._stop.is_set():
+                    chunk = proc.stdout.read(4096)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                    if len(buf) >= 4096:
+                        payload = bytes(buf)
+                        buf.clear()
+                        try:
+                            push_audio(self.base_url, self.cam_id, self.key, payload, self.ssl_ctx)
+                            pushed += 1
+                            if pushed == 1:
+                                print(f"[AUDIO CAM #{self.cam_id} {self.name}] Live microphone audio streaming!", flush=True)
+                        except Exception:
+                            # Cloud may not have /push-audio deployed yet — retry gently without hurting video
+                            time.sleep(2.5)
             except Exception:
                 pass
+            finally:
+                if proc:
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
+            if not self._stop.is_set():
+                time.sleep(4)
 
     def _run(self) -> None:
         try:
@@ -236,21 +300,25 @@ class CameraWorker:
             path = "/" + after_creds.split("/", 1)[1] if "/" in after_creds else "/stream0"
             ffmpeg_input_url = f"rtsp://{creds_prefix}127.0.0.1:{proxy.local_port}{path}"
 
+        vf_filter = f"fps={self.fps}" if self.width <= 0 else f"fps={self.fps},scale='min({self.width},iw)':-2"
         cmd = [
             self.ffmpeg_exe,
             "-hide_banner",
             "-loglevel", "warning",
             "-rtsp_transport", "tcp",
             "-i", ffmpeg_input_url,
-            "-vf", f"fps={self.fps},scale={self.width}:-2",
+            "-vf", vf_filter,
             "-f", "image2pipe",
             "-vcodec", "mjpeg",
-            "-q:v", "6",
+            "-q:v", "3",
             "pipe:1",
         ]
 
         SOI = b"\xff\xd8"
         EOI = b"\xff\xd9"
+
+        audio_thread = threading.Thread(target=self._run_audio, args=(ffmpeg_input_url,), daemon=True)
+        audio_thread.start()
 
         try:
             while not self._stop.is_set():
@@ -386,8 +454,8 @@ def main() -> None:
     parser.add_argument("--url", default=os.getenv("PUBLIC_BASE_URL", "https://sentinel-nexus-h4lw.onrender.com"), help="Sentinel Nexus cloud URL")
     parser.add_argument("--key", default=os.getenv("GATE_DEVICE_KEY", "sentinel2026"), help="GATE_DEVICE_KEY")
     parser.add_argument("--pin", default=os.getenv("ADMIN_PIN", "1234"), help="Dashboard ADMIN_PIN for auto-sync")
-    parser.add_argument("--fps", type=float, default=1.2, help="Frames per second pushed to dashboard")
-    parser.add_argument("--width", type=int, default=640, help="Frame width in pixels")
+    parser.add_argument("--fps", type=float, default=1.5, help="Frames per second pushed to dashboard")
+    parser.add_argument("--width", type=int, default=1920, help="Max frame width in pixels (1920 = Full 1080p HD)")
     args = parser.parse_args()
 
     if args.auto or not args.rtsp:

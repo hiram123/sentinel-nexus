@@ -8,9 +8,11 @@ import hashlib
 import hmac
 import json
 import os
+import queue
 import re
 import socket
 import subprocess
+import threading
 import time
 from http import HTTPStatus
 from http.cookies import SimpleCookie
@@ -18,6 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+import urllib.request
+import urllib.error
 
 import db
 import notifier
@@ -29,6 +33,9 @@ STATIC_DIR = Path(__file__).with_name("static")
 DEFAULT_PORT = int(os.getenv("PORT", "8080"))
 DEFAULT_GATE_DEVICE_KEY = "sentinel_gate_key"
 CAMERA_LIVE_FRAMES: dict[int, tuple[bytes, float]] = {}
+CAMERA_AUDIO_LOCK = threading.Lock()
+CAMERA_AUDIO_SUBSCRIBERS: dict[int, list[queue.Queue[bytes]]] = {}
+CAMERA_AUDIO_LAST_TS: dict[int, float] = {}
 
 
 def get_public_base_url(headers: Any = None) -> str:
@@ -134,6 +141,107 @@ def get_gate_device_key() -> str:
 
 def _pin_cookie_token(pin: str) -> str:
     return hashlib.sha256(f"sentinel-nexus-admin:{pin}".encode("utf-8")).hexdigest()
+
+
+def analyze_vehicle_image(jpeg_bytes: bytes) -> dict[str, Any]:
+    """Identify vehicle make, model, color, type, and license plate via Ollama (local) or Gemini Vision."""
+    whatsapp.load_dotenv()
+    b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
+    prompt = (
+        "Analyze this security camera image of a vehicle. Reply ONLY with a single JSON object (no markdown) "
+        "with keys: make (brand like Toyota, Honda, Ford, or Unknown), model (like RAV4, Civic, F-150, or Unknown), "
+        "color (in Spanish like Blanco, Negro, Rojo, Gris, Azul, or Desconocido), "
+        "vehicle_type (SUV, Sedan, Pickup, Van, Moto, Camion, or Vehiculo), "
+        "plate_number (alphanumeric license plate if clearly readable, otherwise empty string), "
+        "detected (boolean true if a vehicle is visible)."
+    )
+
+    ollama_url = os.getenv("OLLAMA_URL", "").strip().rstrip("/")
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+
+    raw_text = ""
+    provider = ""
+
+    if ollama_url:
+        provider = "ollama-local"
+        model = os.getenv("OLLAMA_VISION_MODEL", "qwen2.5vl").strip() or "qwen2.5vl"
+        payload = json.dumps(
+            {
+                "model": model,
+                "prompt": prompt,
+                "images": [b64_img],
+                "stream": False,
+                "format": "json",
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            f"{ollama_url}/api/generate",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        raw_text = str(data.get("response") or "").strip()
+    elif gemini_key:
+        provider = "gemini-vision"
+        model = os.getenv("GEMINI_VISION_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+        payload = json.dumps(
+            {
+                "contents": [
+                    {
+                        "parts": [
+                            {"text": prompt},
+                            {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}},
+                        ]
+                    }
+                ],
+                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=payload, headers={"Content-Type": "application/json"}, method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        cands = data.get("candidates") or []
+        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+        raw_text = str(parts[0].get("text") or "").strip() if parts else ""
+    else:
+        return {
+            "ok": False,
+            "not_configured": True,
+            "error": (
+                "Para activar la lectura de Marca, Modelo y Tablilla por IA, agrega GEMINI_API_KEY "
+                "(gratis en aistudio.google.com) en Render Environment, o OLLAMA_URL para IA 100% local."
+            ),
+        }
+
+    m = re.search(r"\{.*\}", raw_text, re.S)
+    parsed = json.loads(m.group(0)) if m else json.loads(raw_text)
+    make = str(parsed.get("make") or "Desconocido").strip()
+    model_name = str(parsed.get("model") or "").strip()
+    color = str(parsed.get("color") or "").strip()
+    vtype = str(parsed.get("vehicle_type") or "Vehículo").strip()
+    plate = db.normalize_plate(str(parsed.get("plate_number") or ""))
+    detected = bool(parsed.get("detected", True))
+
+    parts_lbl = [p for p in (make, model_name, color) if p and p.lower() not in {"unknown", "desconocido", "none"}]
+    label = " ".join(parts_lbl) if parts_lbl else vtype
+    summary = f"{label} ({vtype})" + (f" • Tablilla: {plate}" if plate else "")
+    return {
+        "ok": True,
+        "provider": provider,
+        "detected": detected,
+        "make": make,
+        "model": model_name,
+        "color": color,
+        "vehicle_type": vtype,
+        "plate_number": plate,
+        "label": label,
+        "summary": summary,
+    }
 
 
 def dispatch_gate_open(source: str = "dashboard", duration: float = 1.5) -> dict[str, Any]:
@@ -302,34 +410,69 @@ class SentinelHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         print(f"[{self.address_string()}] {format % args}")
 
-    def _is_authenticated(self) -> bool:
-        pin = get_admin_pin()
-        if not pin:
-            return True
-        expected = _pin_cookie_token(pin)
-        header_pin = (self.headers.get("X-Admin-Pin") or "").strip()
-        if header_pin and hmac.compare_digest(header_pin, pin):
-            return True
+    def _get_cookie(self, name: str) -> str:
         cookie_hdr = self.headers.get("Cookie") or ""
-        if cookie_hdr:
-            jar = SimpleCookie()
-            try:
-                jar.load(cookie_hdr)
-                morsel = jar.get("sentinel_admin")
-                if morsel and hmac.compare_digest(morsel.value, expected):
-                    return True
-            except Exception:
-                pass
-        return False
+        if not cookie_hdr:
+            return ""
+        jar = SimpleCookie()
+        try:
+            jar.load(cookie_hdr)
+            morsel = jar.get(name)
+            return morsel.value if morsel else ""
+        except Exception:
+            return ""
+
+    def _current_user(self) -> dict[str, Any] | None:
+        # 1. Persistent user session cookie (username + password login)
+        sess_token = self._get_cookie("sentinel_session")
+        if sess_token:
+            user = db.get_session_user(sess_token)
+            if user:
+                return user
+        # 2. Admin PIN header (for camera_bridge.py / automation tools) or legacy PIN cookie
+        pin = get_admin_pin()
+        if pin:
+            header_pin = (self.headers.get("X-Admin-Pin") or "").strip()
+            if header_pin and hmac.compare_digest(header_pin, pin):
+                return {
+                    "id": 0,
+                    "username": "admin",
+                    "full_name": "Administrator",
+                    "role": "admin",
+                    "status": "active",
+                }
+            legacy = self._get_cookie("sentinel_admin")
+            if legacy and hmac.compare_digest(legacy, _pin_cookie_token(pin)):
+                return {
+                    "id": 0,
+                    "username": "admin",
+                    "full_name": "Administrator",
+                    "role": "admin",
+                    "status": "active",
+                }
+        return None
+
+    def _is_authenticated(self) -> bool:
+        return self._current_user() is not None
 
     def _require_auth(self) -> bool:
         if self._is_authenticated():
             return True
-        self._send_json({"error": "Admin PIN required.", "auth_required": True}, HTTPStatus.UNAUTHORIZED)
+        self._send_json({"error": "Sign in required.", "auth_required": True}, HTTPStatus.UNAUTHORIZED)
         return False
 
+    def _require_admin(self) -> dict[str, Any] | None:
+        user = self._current_user()
+        if not user:
+            self._send_json({"error": "Sign in required.", "auth_required": True}, HTTPStatus.UNAUTHORIZED)
+            return None
+        if user.get("role") != "admin":
+            self._send_json({"error": "Administrator permission required."}, HTTPStatus.FORBIDDEN)
+            return None
+        return user
+
     def _send_json(
-        self, payload: Any, status: int = HTTPStatus.OK, extra_headers: dict[str, str] | None = None
+        self, payload: Any, status: int = HTTPStatus.OK, extra_headers: dict[str, Any] | None = None
     ) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
@@ -337,7 +480,11 @@ class SentinelHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         for k, v in (extra_headers or {}).items():
-            self.send_header(k, v)
+            if isinstance(v, list):
+                for item in v:
+                    self.send_header(k, str(item))
+            else:
+                self.send_header(k, str(v))
         self.end_headers()
         self.wfile.write(body)
 
@@ -490,10 +637,25 @@ class SentinelHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/status":
+            user = self._current_user()
             self._send_json(
                 {
+                    "auth_required": True,
                     "pin_enabled": bool(get_admin_pin()),
-                    "authenticated": self._is_authenticated(),
+                    "authenticated": user is not None,
+                    "user": user,
+                    "require_approval": db.get_setting("require_employee_approval", "1") == "1",
+                }
+            )
+            return
+
+        if path == "/api/users":
+            if not self._require_admin():
+                return
+            self._send_json(
+                {
+                    "users": db.list_users(),
+                    "require_approval": db.get_setting("require_employee_approval", "1") == "1",
                 }
             )
             return
@@ -565,14 +727,50 @@ class SentinelHandler(BaseHTTPRequestHandler):
             cams = db.list_cameras()
             now_ts = time.time()
             for c in cams:
-                entry = CAMERA_LIVE_FRAMES.get(int(c["id"]))
+                cid = int(c["id"])
+                entry = CAMERA_LIVE_FRAMES.get(cid)
                 if entry and (now_ts - entry[1]) <= 20.0:
                     c["live"] = True
                     c["live_age_s"] = round(now_ts - entry[1], 1)
                 else:
                     c["live"] = False
                     c["live_age_s"] = None
+                a_ts = CAMERA_AUDIO_LAST_TS.get(cid, 0.0)
+                c["audio_live"] = (now_ts - a_ts) <= 15.0
             self._send_json({"cameras": cams})
+            return
+
+        cam_audio_match = re.fullmatch(r"/api/cameras/(\d+)/audio\.mp3", path)
+        if cam_audio_match:
+            if not self._require_auth():
+                return
+            cid = int(cam_audio_match.group(1))
+            q: queue.Queue[bytes] = queue.Queue(maxsize=24)
+            with CAMERA_AUDIO_LOCK:
+                CAMERA_AUDIO_SUBSCRIBERS.setdefault(cid, []).append(q)
+            try:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Cache-Control", "no-store, no-cache, max-age=0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                deadline = time.time() + 1800
+                while time.time() < deadline:
+                    try:
+                        chunk = q.get(timeout=5.0)
+                    except queue.Empty:
+                        if (time.time() - CAMERA_AUDIO_LAST_TS.get(cid, 0.0)) > 20.0:
+                            break
+                        continue
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                with CAMERA_AUDIO_LOCK:
+                    subs = CAMERA_AUDIO_SUBSCRIBERS.get(cid)
+                    if subs and q in subs:
+                        subs.remove(q)
             return
 
         cam_live_match = re.fullmatch(r"/api/cameras/(\d+)/live\.jpg", path)
@@ -708,6 +906,35 @@ class SentinelHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "camera_id": cam_id, "bytes": len(raw_bytes)})
             return
 
+        cam_audio_push_match = re.fullmatch(r"/api/cameras/(\d+)/push-audio", path)
+        if cam_audio_push_match:
+            qs = parse_qs(parsed.query)
+            provided_key = (qs.get("key", [""])[0] or self.headers.get("X-Device-Key") or "").strip()
+            if not hmac.compare_digest(provided_key, get_gate_device_key()):
+                self._send_json({"error": "Invalid device key."}, HTTPStatus.UNAUTHORIZED)
+                return
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0 or length > 512 * 1024:
+                self._send_json({"error": "Invalid audio chunk size."}, HTTPStatus.BAD_REQUEST)
+                return
+            raw_audio = self.rfile.read(length)
+            cam_id = int(cam_audio_push_match.group(1))
+            CAMERA_AUDIO_LAST_TS[cam_id] = time.time()
+            with CAMERA_AUDIO_LOCK:
+                subs = list(CAMERA_AUDIO_SUBSCRIBERS.get(cam_id) or [])
+            for q in subs:
+                try:
+                    if q.full():
+                        try:
+                            q.get_nowait()
+                        except queue.Empty:
+                            pass
+                    q.put_nowait(raw_audio)
+                except Exception:
+                    pass
+            self._send_json({"ok": True, "camera_id": cam_id, "bytes": len(raw_audio), "listeners": len(subs)})
+            return
+
         try:
             body = self._read_json_body()
         except ValueError as exc:
@@ -727,21 +954,129 @@ class SentinelHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/login":
+            username = str(body.get("username") or "").strip()
+            password = str(body.get("password") or "")
+            entered_pin = str(body.get("pin") or "").strip()
+            if username:
+                user, err = db.authenticate_user(username, password)
+                if not user:
+                    self._send_json({"ok": False, "error": err}, HTTPStatus.UNAUTHORIZED)
+                    return
+                token = db.create_session(int(user["id"]))
+                cookie = f"sentinel_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+                self._send_json({"ok": True, "user": user}, HTTPStatus.OK, {"Set-Cookie": cookie})
+                return
             pin = get_admin_pin()
-            entered = str(body.get("pin") or "").strip()
-            if not pin or hmac.compare_digest(entered, pin):
+            if pin and entered_pin and hmac.compare_digest(entered_pin, pin):
                 cookie = f"sentinel_admin={_pin_cookie_token(pin)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
-                self._send_json({"ok": True}, HTTPStatus.OK, {"Set-Cookie": cookie})
+                admin_user = {
+                    "id": 0,
+                    "username": "admin",
+                    "full_name": "Administrator",
+                    "role": "admin",
+                    "status": "active",
+                }
+                self._send_json({"ok": True, "user": admin_user}, HTTPStatus.OK, {"Set-Cookie": cookie})
+                return
+            self._send_json({"ok": False, "error": "Invalid username, password, or PIN."}, HTTPStatus.UNAUTHORIZED)
+            return
+
+        if path == "/api/auth/register":
+            try:
+                require_approval = db.get_setting("require_employee_approval", "1") == "1"
+                status = "pending" if require_approval else "active"
+                user = db.create_user(
+                    username=str(body.get("username") or ""),
+                    password=str(body.get("password") or ""),
+                    full_name=str(body.get("full_name") or ""),
+                    role="employee",
+                    status=status,
+                )
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if status == "active":
+                token = db.create_session(int(user["id"]))
+                cookie = f"sentinel_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+                self._send_json(
+                    {"ok": True, "user": user, "pending": False},
+                    HTTPStatus.CREATED,
+                    {"Set-Cookie": cookie},
+                )
             else:
-                self._send_json({"ok": False, "error": "Incorrect Admin PIN."}, HTTPStatus.UNAUTHORIZED)
+                self._send_json(
+                    {
+                        "ok": True,
+                        "user": user,
+                        "pending": True,
+                        "message": "Employee account created! Ask the Administrator to approve it in Users & Staff.",
+                    },
+                    HTTPStatus.CREATED,
+                )
             return
 
         if path == "/api/auth/logout":
+            sess_token = self._get_cookie("sentinel_session")
+            if sess_token:
+                db.delete_session(sess_token)
             self._send_json(
                 {"ok": True},
                 HTTPStatus.OK,
-                {"Set-Cookie": "sentinel_admin=; Path=/; HttpOnly; Max-Age=0"},
+                {
+                    "Set-Cookie": [
+                        "sentinel_session=; Path=/; HttpOnly; Max-Age=0",
+                        "sentinel_admin=; Path=/; HttpOnly; Max-Age=0",
+                    ]
+                },
             )
+            return
+
+        if path == "/api/auth/me":
+            user = self._current_user()
+            if not user:
+                self._send_json({"error": "Sign in required."}, HTTPStatus.UNAUTHORIZED)
+                return
+            if int(user.get("id") or 0) <= 0:
+                self._send_json(
+                    {"error": "Sign in with your Administrator username & password to edit your own profile."},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            try:
+                cur_pwd = str(body.get("current_password") or "")
+                chk_user, chk_err = db.authenticate_user(user["username"], cur_pwd)
+                if not chk_user:
+                    self._send_json({"error": "Current password is incorrect."}, HTTPStatus.UNAUTHORIZED)
+                    return
+                update_payload: dict[str, Any] = {}
+                if body.get("full_name") is not None:
+                    update_payload["full_name"] = body.get("full_name")
+                if body.get("username") and user.get("role") == "admin":
+                    update_payload["username"] = body.get("username")
+                if body.get("new_password"):
+                    update_payload["password"] = body.get("new_password")
+                updated = db.update_user(int(user["id"]), update_payload)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json({"ok": True, "user": updated})
+            return
+
+        if path == "/api/users":
+            if not self._require_admin():
+                return
+            try:
+                user = db.create_user(
+                    username=str(body.get("username") or ""),
+                    password=str(body.get("password") or ""),
+                    full_name=str(body.get("full_name") or ""),
+                    role=str(body.get("role") or "employee"),
+                    status=str(body.get("status") or "active"),
+                )
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json({"user": user}, HTTPStatus.CREATED)
             return
 
         if path == "/api/tts":
@@ -1087,6 +1422,90 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
 
+        if path == "/api/cameras/analyze-vehicle":
+            if not self._require_auth():
+                return
+            cam_id = body.get("camera_id")
+            cam_id_int = int(cam_id) if cam_id not in (None, "") else None
+            jpeg_bytes = b""
+            # Prefer full 1080p HD frame from live bridge buffer when available
+            if cam_id_int is not None:
+                entry = CAMERA_LIVE_FRAMES.get(cam_id_int)
+                if entry and (time.time() - entry[1]) <= 20.0:
+                    jpeg_bytes = entry[0]
+            if not jpeg_bytes:
+                photo_data = str(body.get("photo_data") or "").strip()
+                if "," in photo_data:
+                    photo_data = photo_data.split(",", 1)[1]
+                if photo_data:
+                    try:
+                        jpeg_bytes = base64.b64decode(photo_data)
+                    except Exception:
+                        jpeg_bytes = b""
+            if not jpeg_bytes:
+                self._send_json({"ok": False, "error": "No camera image available to analyze."}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                ai_res = analyze_vehicle_image(jpeg_bytes)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": f"Vision AI error: {exc}"}, HTTPStatus.BAD_GATEWAY)
+                return
+            if not ai_res.get("ok"):
+                self._send_json(ai_res, HTTPStatus.OK)
+                return
+
+            # If AI read a license plate, also verify it against authorized/blocked plates
+            plate = ai_res.get("plate_number") or ""
+            plate_match = None
+            if len(plate) >= 3:
+                rec = db.match_plate_number(plate)
+                match_status = "unknown"
+                owner_name = ""
+                gate_opened = False
+                if rec:
+                    owner_name = rec.get("owner_name") or ""
+                    role = rec.get("role") or "visitor"
+                    if role == "resident":
+                        resident = db.get_resident(int(rec["resident_id"])) if rec.get("resident_id") else None
+                        if resident is not None and not int(resident.get("is_active", 1)):
+                            match_status = "inactive_resident"
+                        else:
+                            match_status = "authorized_resident"
+                            if bool(body.get("auto_open", True)):
+                                dispatch_gate_open(source=f"ai-lpr:{plate}")
+                                gate_opened = True
+                    elif role == "blocked":
+                        match_status = "blocked"
+                    elif role == "watchlist":
+                        match_status = "watchlist"
+                    else:
+                        match_status = "known_visitor"
+                snap_b64 = "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes[:200000]).decode("ascii") if len(jpeg_bytes) <= 200000 else ""
+                plog = db.create_plate_log(
+                    {
+                        "camera_id": cam_id_int,
+                        "plate_number": plate,
+                        "match_status": match_status,
+                        "owner_name": owner_name or ai_res.get("label", ""),
+                        "gate_opened": gate_opened,
+                        "photo_data": snap_b64,
+                    }
+                )
+                plate_match = {
+                    "match_status": match_status,
+                    "owner_name": owner_name,
+                    "gate_opened": gate_opened,
+                    "log_id": plog["id"],
+                }
+            if cam_id_int is not None:
+                db.update_camera(
+                    cam_id_int,
+                    {"last_capture_at": db._utc_now(), "last_result": ai_res.get("summary", "")[:120]},
+                )
+            ai_res["plate_match"] = plate_match
+            self._send_json(ai_res, HTTPStatus.OK)
+            return
+
         if path == "/api/cameras/lpr-scan":
             if not self._require_auth():
                 return
@@ -1271,6 +1690,22 @@ class SentinelHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
 
+        user_put_match = re.fullmatch(r"/api/users/(\d+)", parsed.path)
+        if user_put_match:
+            if not self._require_admin():
+                return
+            try:
+                body = self._read_json_body()
+                updated = db.update_user(int(user_put_match.group(1)), body)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if not updated:
+                self._send_json({"error": "User not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"user": updated})
+            return
+
         cam_put_match = re.fullmatch(r"/api/cameras/(\d+)", parsed.path)
         if cam_put_match:
             try:
@@ -1334,6 +1769,19 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
+
+        if parsed.path == "/api/users/settings":
+            if not self._require_admin():
+                return
+            try:
+                body = self._read_json_body()
+                req_appr = "1" if bool(body.get("require_approval")) else "0"
+                db.set_setting("require_employee_approval", req_appr)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json({"require_approval": req_appr == "1"})
+            return
 
         res_active_match = re.fullmatch(r"/api/residents/(\d+)/active", parsed.path)
         if res_active_match:
@@ -1430,6 +1878,21 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
+        user_del_match = re.fullmatch(r"/api/users/(\d+)", parsed.path)
+        if user_del_match:
+            if not self._require_admin():
+                return
+            try:
+                deleted = db.delete_user(int(user_del_match.group(1)))
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if not deleted:
+                self._send_json({"error": "User not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"deleted": True})
+            return
+
         cam_del_match = re.fullmatch(r"/api/cameras/(\d+)", parsed.path)
         if cam_del_match:
             deleted = db.delete_camera(int(cam_del_match.group(1)))

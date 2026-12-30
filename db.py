@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import math
 import os
 import re
+import secrets
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -268,6 +271,32 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
                 created_at TEXT NOT NULL
             )
             """,
+            f"""
+            CREATE TABLE IF NOT EXISTS staff_users (
+                id {id_col},
+                username TEXT NOT NULL UNIQUE,
+                full_name TEXT NOT NULL DEFAULT '',
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'employee',
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL,
+                last_login_at TEXT NOT NULL DEFAULT ''
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS user_sessions (
+                token TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES staff_users(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL DEFAULT ''
+            )
+            """,
         ]
         for stmt in statements:
             cur = db.execute(stmt)
@@ -320,6 +349,17 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
                 "gate_cameras",
                 ["name", "role", "source_type", "stream_url", "location", "enabled", "auto_open", "created_at"],
                 ("Gate Camera 2 — Facial Recognition", "face", "browser", "", "Main Entrance Kiosk", 1, 1, now),
+            )
+
+        admin_count = db.fetchval("SELECT COUNT(*) FROM staff_users WHERE role = 'admin'") or 0
+        if int(admin_count) == 0:
+            seed_user = normalize_username(os.getenv("ADMIN_USERNAME", "admin")) or "admin"
+            seed_pass = os.getenv("ADMIN_PASSWORD", "").strip() or "Admin@2026"
+            now = _utc_now()
+            db.insert_and_fetch(
+                "staff_users",
+                ["username", "full_name", "password_hash", "role", "status", "created_at", "last_login_at"],
+                (seed_user, "Administrator", hash_password(seed_pass), "admin", "active", now, ""),
             )
 
         count = db.fetchval("SELECT COUNT(*) FROM residents") or 0
@@ -1460,4 +1500,257 @@ def delete_plate_log(log_id: int, db_path: Path | None = None) -> bool:
             cur.close()
         db.commit()
         return deleted
+
+
+# ================= STAFF ACCOUNTS & ROLE-BASED AUTH =================
+
+VALID_USER_ROLES = {"admin", "employee"}
+VALID_USER_STATUSES = {"active", "pending", "disabled"}
+
+
+def normalize_username(raw: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9._-]", "", (raw or "").strip().lower())
+    return cleaned[:40]
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120000).hex()
+    return f"pbkdf2_sha256$120000${salt}${dk}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        scheme, iters_s, salt, dk_hex = stored_hash.split("$", 3)
+        if scheme != "pbkdf2_sha256":
+            return False
+        dk = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt.encode("utf-8"), int(iters_s)
+        ).hex()
+        return hmac.compare_digest(dk, dk_hex)
+    except Exception:
+        return False
+
+
+def _public_user(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "full_name": row.get("full_name", ""),
+        "role": row.get("role", "employee"),
+        "status": row.get("status", "active"),
+        "created_at": row.get("created_at", ""),
+        "last_login_at": row.get("last_login_at", ""),
+    }
+
+
+def get_setting(key: str, default: str = "", db_path: Path | None = None) -> str:
+    with get_connection(db_path) as db:
+        val = db.fetchval("SELECT value FROM app_settings WHERE key = ?", (key,))
+        return default if val is None else str(val)
+
+
+def set_setting(key: str, value: str, db_path: Path | None = None) -> None:
+    with get_connection(db_path) as db:
+        existing = db.fetchval("SELECT key FROM app_settings WHERE key = ?", (key,))
+        if existing is not None:
+            cur = db.execute("UPDATE app_settings SET value = ? WHERE key = ?", (str(value), key))
+        else:
+            cur = db.execute("INSERT INTO app_settings (key, value) VALUES (?, ?)", (key, str(value)))
+        if db.is_pg:
+            cur.close()
+        db.commit()
+
+
+def list_users(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with get_connection(db_path) as db:
+        rows = db.fetchall(
+            "SELECT id, username, full_name, role, status, created_at, last_login_at "
+            "FROM staff_users ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, id ASC"
+        )
+        return [_public_user(r) for r in rows if r]  # type: ignore[misc]
+
+
+def get_user(user_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
+    with get_connection(db_path) as db:
+        row = db.fetchone("SELECT * FROM staff_users WHERE id = ?", (int(user_id),))
+        return _public_user(row)
+
+
+def create_user(
+    username: str,
+    password: str,
+    full_name: str = "",
+    role: str = "employee",
+    status: str = "active",
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    uname = normalize_username(username)
+    if len(uname) < 3:
+        raise ValueError("Username must be at least 3 characters (letters, numbers, ., _, -).")
+    pwd = (password or "").strip()
+    if len(pwd) < 6:
+        raise ValueError("Password must be at least 6 characters.")
+    clean_role = role if role in VALID_USER_ROLES else "employee"
+    clean_status = status if status in VALID_USER_STATUSES else "active"
+    now = _utc_now()
+    with get_connection(db_path) as db:
+        exists = db.fetchone("SELECT id FROM staff_users WHERE username = ?", (uname,))
+        if exists:
+            raise ValueError(f"Username '{uname}' is already taken.")
+        row = db.insert_and_fetch(
+            "staff_users",
+            ["username", "full_name", "password_hash", "role", "status", "created_at", "last_login_at"],
+            (uname, (full_name or uname).strip()[:120], hash_password(pwd), clean_role, clean_status, now, ""),
+        )
+        return _public_user(row) or {}
+
+
+def authenticate_user(
+    username: str, password: str, db_path: Path | None = None
+) -> tuple[dict[str, Any] | None, str]:
+    uname = normalize_username(username)
+    if not uname or not password:
+        return None, "Please enter your username and password."
+    with get_connection(db_path) as db:
+        row = db.fetchone("SELECT * FROM staff_users WHERE username = ?", (uname,))
+        if not row or not verify_password(password, row.get("password_hash", "")):
+            return None, "Invalid username or password."
+        st = (row.get("status") or "active").lower()
+        if st == "pending":
+            return None, "Your employee account is awaiting Administrator approval."
+        if st != "active":
+            return None, "This account has been disabled by an Administrator."
+        now = _utc_now()
+        cur = db.execute("UPDATE staff_users SET last_login_at = ? WHERE id = ?", (now, int(row["id"])))
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        row["last_login_at"] = now
+        return _public_user(row), ""
+
+
+def update_user(user_id: int, data: dict[str, Any], db_path: Path | None = None) -> dict[str, Any] | None:
+    with get_connection(db_path) as db:
+        existing = db.fetchone("SELECT * FROM staff_users WHERE id = ?", (int(user_id),))
+        if not existing:
+            return None
+        new_username = existing["username"]
+        if "username" in data and str(data["username"]).strip():
+            cand = normalize_username(str(data["username"]))
+            if len(cand) < 3:
+                raise ValueError("Username must be at least 3 characters.")
+            if cand != existing["username"]:
+                clash = db.fetchone("SELECT id FROM staff_users WHERE username = ?", (cand,))
+                if clash:
+                    raise ValueError(f"Username '{cand}' is already taken.")
+                new_username = cand
+        new_full_name = (
+            str(data["full_name"]).strip()[:120]
+            if "full_name" in data and data["full_name"] is not None
+            else existing.get("full_name", "")
+        )
+        new_role = existing.get("role", "employee")
+        if "role" in data and str(data["role"]).strip().lower() in VALID_USER_ROLES:
+            new_role = str(data["role"]).strip().lower()
+        new_status = existing.get("status", "active")
+        if "status" in data and str(data["status"]).strip().lower() in VALID_USER_STATUSES:
+            new_status = str(data["status"]).strip().lower()
+        # Prevent demoting or disabling the last active admin
+        if existing.get("role") == "admin" and (new_role != "admin" or new_status != "active"):
+            other_admins = db.fetchval(
+                "SELECT COUNT(*) FROM staff_users WHERE role = 'admin' AND status = 'active' AND id != ?",
+                (int(user_id),),
+            ) or 0
+            if int(other_admins) == 0:
+                raise ValueError("Cannot disable or demote the last active Administrator.")
+        new_hash = existing["password_hash"]
+        if data.get("password"):
+            pwd = str(data["password"]).strip()
+            if len(pwd) < 6:
+                raise ValueError("Password must be at least 6 characters.")
+            new_hash = hash_password(pwd)
+        cur = db.execute(
+            "UPDATE staff_users SET username = ?, full_name = ?, password_hash = ?, role = ?, status = ? WHERE id = ?",
+            (new_username, new_full_name, new_hash, new_role, new_status, int(user_id)),
+        )
+        if db.is_pg:
+            cur.close()
+        if new_status != "active":
+            cur2 = db.execute("DELETE FROM user_sessions WHERE user_id = ?", (int(user_id),))
+            if db.is_pg:
+                cur2.close()
+        db.commit()
+        updated = db.fetchone("SELECT * FROM staff_users WHERE id = ?", (int(user_id),))
+        return _public_user(updated)
+
+
+def delete_user(user_id: int, db_path: Path | None = None) -> bool:
+    with get_connection(db_path) as db:
+        existing = db.fetchone("SELECT * FROM staff_users WHERE id = ?", (int(user_id),))
+        if not existing:
+            return False
+        if existing.get("role") == "admin":
+            other_admins = db.fetchval(
+                "SELECT COUNT(*) FROM staff_users WHERE role = 'admin' AND status = 'active' AND id != ?",
+                (int(user_id),),
+            ) or 0
+            if int(other_admins) == 0:
+                raise ValueError("Cannot delete the last active Administrator.")
+        cur = db.execute("DELETE FROM staff_users WHERE id = ?", (int(user_id),))
+        deleted = cur.rowcount > 0
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return deleted
+
+
+def create_session(user_id: int, days: int = 30, db_path: Path | None = None) -> str:
+    token = secrets.token_urlsafe(32)
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat(timespec="seconds")
+    expires = (now_dt + timedelta(days=days)).isoformat(timespec="seconds")
+    with get_connection(db_path) as db:
+        cur = db.execute(
+            "INSERT INTO user_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (token, int(user_id), now, expires),
+        )
+        if db.is_pg:
+            cur.close()
+        db.commit()
+    return token
+
+
+def get_session_user(token: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    if not token:
+        return None
+    now = _utc_now()
+    with get_connection(db_path) as db:
+        row = db.fetchone(
+            "SELECT u.*, s.expires_at FROM user_sessions s "
+            "JOIN staff_users u ON u.id = s.user_id "
+            "WHERE s.token = ?",
+            (token,),
+        )
+        if not row:
+            return None
+        if (row.get("expires_at") or "") < now or (row.get("status") or "") != "active":
+            cur = db.execute("DELETE FROM user_sessions WHERE token = ?", (token,))
+            if db.is_pg:
+                cur.close()
+            db.commit()
+            return None
+        return _public_user(row)
+
+
+def delete_session(token: str, db_path: Path | None = None) -> None:
+    if not token:
+        return
+    with get_connection(db_path) as db:
+        cur = db.execute("DELETE FROM user_sessions WHERE token = ?", (token,))
+        if db.is_pg:
+            cur.close()
+        db.commit()
 
