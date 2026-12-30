@@ -903,6 +903,42 @@
       object-fit: cover;
       display: none;
     }
+    .cam-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .hud-style-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .hud-style-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(2, 6, 23, 0.55);
+      border: 1px solid var(--border);
+    }
+    .hud-style-item input[type="color"] {
+      width: 34px;
+      height: 30px;
+      padding: 2px;
+      border-radius: 7px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .hud-style-item input[type="text"] {
+      padding: 6px 8px;
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
     .cam-placeholder {
       text-align: center;
       color: var(--muted);
@@ -1280,6 +1316,7 @@
           <div class="cam-stage">
             <video id="lprLiveVideo" autoplay playsinline muted></video>
             <img id="lprLiveImg" alt="LPR Camera Stream" />
+            <canvas class="cam-overlay" id="lprOverlayCanvas" width="640" height="360"></canvas>
             <div class="cam-placeholder" id="lprCamPlaceholder">
               Conecte una cámara IP (URL HTTP/MJPEG/RTSP) o use una cámara USB/Local para leer tablillas en la entrada.
             </div>
@@ -1308,6 +1345,7 @@
           <div class="cam-stage">
             <video id="faceGateVideo" autoplay playsinline muted></video>
             <img id="faceGateImg" alt="Face Camera Stream" />
+            <canvas class="cam-overlay" id="faceOverlayCanvas" width="640" height="360"></canvas>
             <div class="cam-placeholder" id="faceCamPlaceholder">
               Active el monitor en vivo para reconocer rostros de residentes activos (apertura automática) y detectar visitantes en alerta.
             </div>
@@ -1318,6 +1356,45 @@
             <button type="button" class="btn btn-ghost btn-sm" onclick="editPrimaryCamera('face')">Configure IP/URL</button>
           </div>
           <div id="faceGateBanner" class="banner" style="margin-top:0;"></div>
+        </div>
+      </div>
+
+      <!-- CUSTOMIZE AI BOUNDING BOXES (MOTION + FACE CATEGORIES) -->
+      <div class="card" style="margin-bottom:16px; border-color:rgba(56, 189, 248, 0.35);">
+        <div class="card-head" style="flex-wrap:wrap;">
+          <h3 style="font-size:0.96rem;">🎯 Personalizar Cuadritos de Detección (Movimiento y Rostros)</h3>
+          <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; font-size:0.82rem;">
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;">
+              <input type="checkbox" id="hudShowMotion" checked style="width:auto;" /> Cuadritos de Movimiento
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;">
+              <input type="checkbox" id="hudShowFaces" checked style="width:auto;" /> Cuadritos Faciales
+            </label>
+            <select id="hudOverrideMode" style="width:auto; padding:6px 10px; font-size:0.8rem;" title="Etiqueta automática o manual para los cuadritos">
+              <option value="auto">Modo: Automático (Base de Datos)</option>
+              <option value="resident">Forzar etiqueta: Residente</option>
+              <option value="common">Forzar etiqueta: Persona Común</option>
+              <option value="suspicious">Forzar etiqueta: Sospechoso</option>
+            </select>
+          </div>
+        </div>
+        <div class="hud-style-grid">
+          <div class="hud-style-item">
+            <input type="color" id="hudColorResident" value="#22c55e" title="Color Residente" />
+            <input type="text" id="hudLabelResident" value="RESIDENTE" placeholder="Etiqueta Residente" />
+          </div>
+          <div class="hud-style-item">
+            <input type="color" id="hudColorCommon" value="#38bdf8" title="Color Persona Común" />
+            <input type="text" id="hudLabelCommon" value="PERSONA COMÚN" placeholder="Etiqueta Persona Común" />
+          </div>
+          <div class="hud-style-item">
+            <input type="color" id="hudColorSuspicious" value="#ef4444" title="Color Sospechoso" />
+            <input type="text" id="hudLabelSuspicious" value="SOSPECHOSO" placeholder="Etiqueta Sospechoso" />
+          </div>
+          <div class="hud-style-item">
+            <input type="color" id="hudColorMotion" value="#facc15" title="Color Movimiento" />
+            <input type="text" id="hudLabelMotion" value="MOVIMIENTO" placeholder="Etiqueta Movimiento" />
+          </div>
         </div>
       </div>
 
@@ -3245,7 +3322,238 @@
       if (stopBtn) stopBtn.style.display = "none";
       const ph = document.getElementById("lprCamPlaceholder");
       if (ph && document.getElementById("lprLiveImg").style.display !== "block") ph.style.display = "block";
+      const ov = document.getElementById("lprOverlayCanvas");
+      if (ov) ov.getContext("2d").clearRect(0, 0, ov.width, ov.height);
     }
+
+    // ================= REAL-TIME MOTION + MULTI-FACE HUD BOUNDING BOXES =================
+    const HUD_DEFAULTS = {
+      showMotion: true,
+      showFaces: true,
+      override: "auto",
+      resident:   { color: "#22c55e", label: "RESIDENTE" },
+      common:     { color: "#38bdf8", label: "PERSONA COMÚN" },
+      suspicious: { color: "#ef4444", label: "SOSPECHOSO" },
+      motion:     { color: "#facc15", label: "MOVIMIENTO" },
+    };
+
+    function loadHudConfig() {
+      try {
+        const saved = JSON.parse(localStorage.getItem("sentinel_hud_boxes") || "null");
+        if (saved) return Object.assign({}, HUD_DEFAULTS, saved);
+      } catch (_) {}
+      return HUD_DEFAULTS;
+    }
+
+    let hudCfg = loadHudConfig();
+    function applyHudConfigToInputs() {
+      const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+      const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = Boolean(val); };
+      setChk("hudShowMotion", hudCfg.showMotion);
+      setChk("hudShowFaces", hudCfg.showFaces);
+      setVal("hudOverrideMode", hudCfg.override || "auto");
+      setVal("hudColorResident", hudCfg.resident.color);
+      setVal("hudLabelResident", hudCfg.resident.label);
+      setVal("hudColorCommon", hudCfg.common.color);
+      setVal("hudLabelCommon", hudCfg.common.label);
+      setVal("hudColorSuspicious", hudCfg.suspicious.color);
+      setVal("hudLabelSuspicious", hudCfg.suspicious.label);
+      setVal("hudColorMotion", hudCfg.motion.color);
+      setVal("hudLabelMotion", hudCfg.motion.label);
+    }
+    function syncHudConfigFromInputs() {
+      hudCfg = {
+        showMotion: document.getElementById("hudShowMotion")?.checked ?? true,
+        showFaces: document.getElementById("hudShowFaces")?.checked ?? true,
+        override: document.getElementById("hudOverrideMode")?.value || "auto",
+        resident:   { color: document.getElementById("hudColorResident")?.value || "#22c55e", label: (document.getElementById("hudLabelResident")?.value || "RESIDENTE").trim() || "RESIDENTE" },
+        common:     { color: document.getElementById("hudColorCommon")?.value || "#38bdf8", label: (document.getElementById("hudLabelCommon")?.value || "PERSONA COMÚN").trim() || "PERSONA COMÚN" },
+        suspicious: { color: document.getElementById("hudColorSuspicious")?.value || "#ef4444", label: (document.getElementById("hudLabelSuspicious")?.value || "SOSPECHOSO").trim() || "SOSPECHOSO" },
+        motion:     { color: document.getElementById("hudColorMotion")?.value || "#facc15", label: (document.getElementById("hudLabelMotion")?.value || "MOVIMIENTO").trim() || "MOVIMIENTO" },
+      };
+      try { localStorage.setItem("sentinel_hud_boxes", JSON.stringify(hudCfg)); } catch (_) {}
+    }
+    applyHudConfigToInputs();
+    ["hudShowMotion","hudShowFaces","hudOverrideMode","hudColorResident","hudLabelResident","hudColorCommon","hudLabelCommon","hudColorSuspicious","hudLabelSuspicious","hudColorMotion","hudLabelMotion"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("input", syncHudConfigFromInputs);
+      if (el) el.addEventListener("change", syncHudConfigFromInputs);
+    });
+
+    function drawHudBox(ctx, x, y, w, h, color, labelText, dashed = false) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = dashed ? 2 : 2.5;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10;
+      if (dashed) ctx.setLineDash([6, 5]);
+      ctx.strokeRect(x, y, w, h);
+      ctx.setLineDash([]);
+
+      // Futuristic corner brackets
+      const cLen = Math.min(18, Math.max(8, Math.min(w, h) * 0.25));
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(x, y + cLen); ctx.lineTo(x, y); ctx.lineTo(x + cLen, y);
+      ctx.moveTo(x + w - cLen, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + cLen);
+      ctx.moveTo(x, y + h - cLen); ctx.lineTo(x, y + h); ctx.lineTo(x + cLen, y + h);
+      ctx.moveTo(x + w - cLen, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - cLen);
+      ctx.stroke();
+
+      // Label tag pill
+      ctx.shadowBlur = 0;
+      ctx.font = "700 13px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+      const padX = 7;
+      const textW = ctx.measureText(labelText).width;
+      const pillW = textW + padX * 2;
+      const pillH = 22;
+      const pillY = y >= pillH + 4 ? y - pillH - 3 : y + 4;
+      ctx.fillStyle = color;
+      ctx.fillRect(x, pillY, pillW, pillH);
+      ctx.fillStyle = "#020617";
+      ctx.fillText(labelText, x + padX, pillY + 15);
+      ctx.restore();
+    }
+
+    // Fast grid-based motion tracker (draws boxes around any moving person/car/object)
+    const motionState = {
+      lpr:  { prev: null, canvas: document.createElement("canvas") },
+      face: { prev: null, canvas: document.createElement("canvas") },
+    };
+    const MW = 80, MH = 45;
+    motionState.lpr.canvas.width = MW; motionState.lpr.canvas.height = MH;
+    motionState.face.canvas.width = MW; motionState.face.canvas.height = MH;
+    let latestFaceBoxes = [];
+
+    function detectMotionBoxes(key, srcEl) {
+      const st = motionState[key];
+      const mctx = st.canvas.getContext("2d", { willReadFrequently: true });
+      try {
+        mctx.drawImage(srcEl, 0, 0, MW, MH);
+      } catch (_) {
+        return [];
+      }
+      const data = mctx.getImageData(0, 0, MW, MH).data;
+      const gray = new Uint8Array(MW * MH);
+      for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
+        gray[i] = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
+      }
+      if (!st.prev) {
+        st.prev = gray;
+        return [];
+      }
+      const cols = 10, rows = 6;
+      const cw = MW / cols, ch = MH / rows;
+      const activeCells = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          let changed = 0;
+          const x0 = Math.floor(c * cw), x1 = Math.floor((c + 1) * cw);
+          const y0 = Math.floor(r * ch), y1 = Math.floor((r + 1) * ch);
+          for (let y = y0; y < y1; y++) {
+            const off = y * MW;
+            for (let x = x0; x < x1; x++) {
+              if (Math.abs(gray[off + x] - st.prev[off + x]) > 26) changed++;
+            }
+          }
+          if (changed >= 6) activeCells.push({ c, r });
+        }
+      }
+      st.prev = gray;
+      if (!activeCells.length) return [];
+
+      // Group adjacent active grid cells into bounding boxes
+      const visited = new Set();
+      const cellMap = new Map(activeCells.map((p) => [`${p.c},${p.r}`, p]));
+      const boxes = [];
+      for (const cell of activeCells) {
+        const k = `${cell.c},${cell.r}`;
+        if (visited.has(k)) continue;
+        const queue = [cell];
+        visited.add(k);
+        let minC = cell.c, maxC = cell.c, minR = cell.r, maxR = cell.r, count = 0;
+        while (queue.length) {
+          const cur = queue.shift();
+          count++;
+          minC = Math.min(minC, cur.c); maxC = Math.max(maxC, cur.c);
+          minR = Math.min(minR, cur.r); maxR = Math.max(maxR, cur.r);
+          for (let dc = -1; dc <= 1; dc++) {
+            for (let dr = -1; dr <= 1; dr++) {
+              const nk = `${cur.c + dc},${cur.r + dr}`;
+              if (!visited.has(nk) && cellMap.has(nk)) {
+                visited.add(nk);
+                queue.push(cellMap.get(nk));
+              }
+            }
+          }
+        }
+        if (count >= 2) {
+          boxes.push({
+            nx: minC / cols,
+            ny: minR / rows,
+            nw: (maxC - minC + 1) / cols,
+            nh: (maxR - minR + 1) / rows,
+          });
+        }
+      }
+      return boxes.slice(0, 4);
+    }
+
+    function getSourceElForCam(role) {
+      if (role === "lpr") {
+        const v = document.getElementById("lprLiveVideo");
+        if (lprCamStream && v && v.readyState >= 2) return v;
+        const im = document.getElementById("lprLiveImg");
+        if (im && im.style.display === "block" && im.complete && im.naturalWidth > 0) return im;
+        return null;
+      }
+      const v = document.getElementById("faceGateVideo");
+      if (faceGateStream && v && v.readyState >= 2) return v;
+      const im = document.getElementById("faceGateImg");
+      if (im && im.style.display === "block" && im.complete && im.naturalWidth > 0) return im;
+      return null;
+    }
+
+    setInterval(() => {
+      if (!document.getElementById("view-cameras").classList.contains("active")) return;
+      // Draw motion boxes on Camera 1 (LPR)
+      const lprOv = document.getElementById("lprOverlayCanvas");
+      if (lprOv) {
+        const ctx = lprOv.getContext("2d");
+        ctx.clearRect(0, 0, lprOv.width, lprOv.height);
+        const src = getSourceElForCam("lpr");
+        if (src && hudCfg.showMotion) {
+          const mBoxes = detectMotionBoxes("lpr", src);
+          const tagCfg = hudCfg.override !== "auto" ? hudCfg[hudCfg.override] : hudCfg.motion;
+          for (const b of mBoxes) {
+            drawHudBox(ctx, b.nx * lprOv.width, b.ny * lprOv.height, b.nw * lprOv.width, b.nh * lprOv.height, tagCfg.color, tagCfg.label, true);
+          }
+        }
+      }
+      // Draw motion + face boxes on Camera 2 (Face ID)
+      const faceOv = document.getElementById("faceOverlayCanvas");
+      if (faceOv) {
+        const ctx = faceOv.getContext("2d");
+        ctx.clearRect(0, 0, faceOv.width, faceOv.height);
+        const src = getSourceElForCam("face");
+        if (src && hudCfg.showMotion) {
+          const mBoxes = detectMotionBoxes("face", src);
+          const tagCfg = hudCfg.override !== "auto" ? hudCfg[hudCfg.override] : hudCfg.motion;
+          for (const b of mBoxes) {
+            drawHudBox(ctx, b.nx * faceOv.width, b.ny * faceOv.height, b.nw * faceOv.width, b.nh * faceOv.height, tagCfg.color, tagCfg.label, true);
+          }
+        }
+        if (hudCfg.showFaces && latestFaceBoxes.length) {
+          const now = Date.now();
+          latestFaceBoxes = latestFaceBoxes.filter((fb) => now - fb.ts < 3000);
+          for (const fb of latestFaceBoxes) {
+            const styleObj = hudCfg.override !== "auto" ? hudCfg[hudCfg.override] : hudCfg[fb.category || "common"];
+            const txt = fb.customText ? `${styleObj.label}: ${fb.customText}` : styleObj.label;
+            drawHudBox(ctx, fb.nx * faceOv.width, fb.ny * faceOv.height, fb.nw * faceOv.width, fb.nh * faceOv.height, styleObj.color, txt, false);
+          }
+        }
+      }
+    }, 220);
 
     document.getElementById("startLprLocalBtn").addEventListener("click", async () => {
       const banner = document.getElementById("lprScanBanner");
@@ -3371,39 +3679,69 @@
           scanning = true;
           try {
             sctx.drawImage(srcEl, 0, 0, 320, 240);
-            const det = await window.faceapi
-              .detectSingleFace(snap, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.72 }))
+            const dets = await window.faceapi
+              .detectAllFaces(snap, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.65 }))
               .withFaceLandmarks()
-              .withFaceDescriptor();
-            if (isRealHumanFaceAdmin(det, 0.72)) {
+              .withFaceDescriptors();
+            const newBoxes = [];
+            for (const det of (dets || [])) {
+              if (!isRealHumanFaceAdmin(det, 0.65)) continue;
+              const box = det.detection.box;
+              const fb = {
+                nx: box.x / 320,
+                ny: box.y / 240,
+                nw: box.width / 320,
+                nh: box.height / 240,
+                category: "common",
+                customText: "",
+                ts: Date.now(),
+              };
               const curCam = camerasCache.find((c) => c.role === "face");
               const photoData = snap.toDataURL("image/jpeg", 0.74);
+              const allowAutoOpen = (Date.now() - faceGateLastMatchAt >= 5000) && (curCam ? Boolean(curCam.auto_open) : true);
               const res = await fetch("/api/kiosk/face-identify", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                   descriptor: Array.from(det.descriptor),
                   photo_data: photoData,
-                  auto_open_resident: curCam ? Boolean(curCam.auto_open) : true,
+                  auto_open_resident: allowAutoOpen,
                 }),
               });
               const data = await res.json();
               if (data.gate_opened && data.profile) {
                 faceGateLastMatchAt = Date.now();
+                fb.category = "resident";
+                fb.customText = `${data.profile.label} (${data.confidence}%)`;
                 banner.className = "banner ok show";
                 banner.textContent = `🟢 RESIDENT VERIFIED: ${data.profile.label} (${data.confidence}%) — Gate Opened!`;
                 loadStatus(false);
               } else if (data.inactive_resident) {
                 faceGateLastMatchAt = Date.now();
+                fb.category = "suspicious";
+                fb.customText = "INACTIVO";
                 banner.className = "banner err show";
                 banner.textContent = "⛔ INACTIVE RESIDENT detected — Gate blocked.";
               } else if (data.matched && data.profile) {
-                faceGateLastMatchAt = Date.now();
-                const st = (data.profile.visitor_status || "normal").toUpperCase();
-                banner.className = st !== "NORMAL" && st !== "RECURRING" ? "banner err show" : "banner ok show";
-                banner.textContent = `Detected Visitor: ${data.profile.label} (${data.confidence}%) • Status: ${st}`;
+                const st = (data.profile.visitor_status || "normal").toLowerCase();
+                if (data.profile.role === "resident") {
+                  fb.category = "resident";
+                  fb.customText = `${data.profile.label} (${data.confidence}%)`;
+                } else if (["suspicious", "theft", "detained", "wanted", "watchlist"].includes(st)) {
+                  fb.category = "suspicious";
+                  fb.customText = `${st.toUpperCase()} — ${data.profile.label}`;
+                  banner.className = "banner err show";
+                  banner.textContent = `🚨 ALERTA ${st.toUpperCase()}: ${data.profile.label} (${data.confidence}%)`;
+                } else {
+                  fb.category = "common";
+                  fb.customText = `${data.profile.label} (${data.confidence}%)`;
+                  banner.className = "banner ok show";
+                  banner.textContent = `Detected Visitor: ${data.profile.label} (${data.confidence}%) • Status: ${st.toUpperCase()}`;
+                }
               }
+              newBoxes.push(fb);
             }
+            if (newBoxes.length) latestFaceBoxes = newBoxes;
           } catch (_) {} finally {
             scanning = false;
           }
