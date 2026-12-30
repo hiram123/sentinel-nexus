@@ -229,6 +229,7 @@ def analyze_vehicle_image(jpeg_bytes: bytes) -> dict[str, Any]:
             return str(parts[0].get("text") or "").strip() if parts else ""
 
         last_err: Exception | None = None
+        saw_quota_err = False
         for m_name in candidates_models:
             try:
                 raw_text = _call_gemini(m_name)
@@ -237,6 +238,9 @@ def analyze_vehicle_image(jpeg_bytes: bytes) -> dict[str, Any]:
                     break
             except urllib.error.HTTPError as exc:
                 last_err = exc
+                if exc.code == 429:
+                    saw_quota_err = True
+                    continue  # Try next model with separate free-tier quota!
                 if exc.code != 404:
                     err_body = exc.read().decode("utf-8", errors="ignore")[:240]
                     raise RuntimeError(f"HTTP {exc.code}: {err_body or exc.reason}") from exc
@@ -257,22 +261,40 @@ def analyze_vehicle_image(jpeg_bytes: bytes) -> dict[str, Any]:
                 and "imagen" not in (m.get("name") or "").lower()
                 and "veo" not in (m.get("name") or "").lower()
             ]
-            # Prefer flash / hydrogen / pro models
+            # Prefer flash-lite / flash / hydrogen models
             avail.sort(
                 key=lambda n: (
-                    0 if ("flash" in n.lower() or "hydrogen" in n.lower()) else (1 if "gemini" in n.lower() else 2),
+                    0 if ("flash-lite" in n.lower() or "flash" in n.lower() or "hydrogen" in n.lower()) else (1 if "gemini" in n.lower() else 2),
                     n,
                 )
             )
-            for m_name in avail[:5]:
+            tried = set(candidates_models)
+            for m_name in avail[:8]:
+                short = m_name.removeprefix("models/")
+                if short in tried:
+                    continue
                 try:
-                    raw_text = _call_gemini(m_name)
+                    raw_text = _call_gemini(short)
                     if raw_text:
-                        provider = f"gemini:{m_name.removeprefix('models/')}"
+                        provider = f"gemini:{short}"
                         break
+                except urllib.error.HTTPError as exc:
+                    last_err = exc
+                    if exc.code == 429:
+                        saw_quota_err = True
                 except Exception as exc:
                     last_err = exc
             if not raw_text:
+                if saw_quota_err:
+                    return {
+                        "ok": False,
+                        "quota_exceeded": True,
+                        "error": (
+                            "Límite diario/por minuto del plan gratuito de Google AI alcanzado (429). "
+                            "Espera 1 minuto, activa Pay-as-you-go en Google AI Studio (~$0.0002/foto), "
+                            "o usa IA local gratuita (Ollama) sin límites."
+                        ),
+                    }
                 raise RuntimeError(f"No compatible Gemini vision model responded ({last_err})")
     else:
         return {

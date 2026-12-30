@@ -1671,8 +1671,8 @@
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;">
               <input type="checkbox" id="hudShowObjects" checked style="width:auto;" /> IA Personas/Carros/Mascotas
             </label>
-            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;" title="Analiza automáticamente la marca, modelo y tablilla cuando la cámara detecta un carro">
-              <input type="checkbox" id="hudAutoVehicleAi" checked style="width:auto;" /> Auto-IA Marca y Tablilla
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;" title="Activar solo si tienes facturación en AI Studio o IA local Ollama (evita gastar la cuota gratuita)">
+              <input type="checkbox" id="hudAutoVehicleAi" style="width:auto;" /> Auto-IA Marca y Tablilla
             </label>
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;" title="Desactivado por defecto para evitar falsas alarmas por viento o grama">
               <input type="checkbox" id="hudShowMotion" style="width:auto;" /> Movimiento Crudo (Viento/Grama)
@@ -4785,7 +4785,7 @@
     // ================= REAL-TIME AI OBJECTS (PERSONAS/CARROS/PERRO/GATO) + MULTI-FACE HUD =================
     const HUD_DEFAULTS = {
       showObjects: true,
-      autoVehicleAi: true,
+      autoVehicleAi: false,
       showMotion: false,
       showFaces: true,
       override: "auto",
@@ -4800,7 +4800,7 @@
 
     function loadHudConfig() {
       try {
-        const saved = JSON.parse(localStorage.getItem("sentinel_hud_boxes_v2") || "null");
+        const saved = JSON.parse(localStorage.getItem("sentinel_hud_boxes_v3") || "null");
         if (saved) return Object.assign({}, HUD_DEFAULTS, saved);
       } catch (_) {}
       return Object.assign({}, HUD_DEFAULTS);
@@ -4811,7 +4811,7 @@
       const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
       const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = Boolean(val); };
       setChk("hudShowObjects", hudCfg.showObjects !== false);
-      setChk("hudAutoVehicleAi", hudCfg.autoVehicleAi !== false);
+      setChk("hudAutoVehicleAi", Boolean(hudCfg.autoVehicleAi));
       setChk("hudShowMotion", Boolean(hudCfg.showMotion));
       setChk("hudShowFaces", hudCfg.showFaces !== false);
       setVal("hudOverrideMode", hudCfg.override || "auto");
@@ -4845,7 +4845,7 @@
         vehicle:    { color: document.getElementById("hudColorVehicle")?.value || "#06b6d4", label: (document.getElementById("hudLabelVehicle")?.value || "VEHÍCULO").trim() || "VEHÍCULO" },
         motion:     { color: document.getElementById("hudColorMotion")?.value || "#facc15", label: (document.getElementById("hudLabelMotion")?.value || "MOVIMIENTO").trim() || "MOVIMIENTO" },
       };
-      try { localStorage.setItem("sentinel_hud_boxes_v2", JSON.stringify(hudCfg)); } catch (_) {}
+      try { localStorage.setItem("sentinel_hud_boxes_v3", JSON.stringify(hudCfg)); } catch (_) {}
     }
     applyHudConfigToInputs();
     ["hudShowObjects","hudAutoVehicleAi","hudShowMotion","hudShowFaces","hudOverrideMode","hudColorResident","hudLabelResident","hudColorCommon","hudLabelCommon","hudColorSuspicious","hudLabelSuspicious","hudColorDog","hudLabelDog","hudColorCat","hudLabelCat","hudColorVehicle","hudLabelVehicle","hudColorMotion","hudLabelMotion"].forEach((id) => {
