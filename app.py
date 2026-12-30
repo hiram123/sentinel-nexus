@@ -36,6 +36,12 @@ CAMERA_LIVE_FRAMES: dict[int, tuple[bytes, float]] = {}
 CAMERA_AUDIO_LOCK = threading.Lock()
 CAMERA_AUDIO_SUBSCRIBERS: dict[int, list[queue.Queue[bytes]]] = {}
 CAMERA_AUDIO_LAST_TS: dict[int, float] = {}
+VISION_LOCK = threading.Lock()
+VISION_WORKER_LAST_SEEN: float = 0.0
+VISION_PENDING_JOBS: list[dict[str, Any]] = []
+VISION_JOB_RESULTS: dict[str, dict[str, Any]] = {}
+VISION_JOB_EVENTS: dict[str, threading.Event] = {}
+VISION_JOB_COUNTER: int = 0
 
 
 def get_public_base_url(headers: Any = None) -> str:
@@ -143,9 +149,43 @@ def _pin_cookie_token(pin: str) -> str:
     return hashlib.sha256(f"sentinel-nexus-admin:{pin}".encode("utf-8")).hexdigest()
 
 
+def dispatch_local_vision_job(jpeg_bytes: bytes, timeout: float = 28.0) -> dict[str, Any] | None:
+    """If the user's Mac Local Ollama Vision Worker is online, offload vehicle analysis to it (100% free & unlimited!)."""
+    global VISION_JOB_COUNTER
+    with VISION_LOCK:
+        if (time.time() - VISION_WORKER_LAST_SEEN) > 22.0:
+            return None
+        VISION_JOB_COUNTER += 1
+        job_id = f"vjob-{int(time.time())}-{VISION_JOB_COUNTER}"
+        ev = threading.Event()
+        VISION_JOB_EVENTS[job_id] = ev
+        VISION_PENDING_JOBS.append(
+            {
+                "job_id": job_id,
+                "image_b64": base64.b64encode(jpeg_bytes).decode("ascii"),
+                "created_at": time.time(),
+            }
+        )
+        # Cap queue size to avoid memory buildup
+        if len(VISION_PENDING_JOBS) > 8:
+            VISION_PENDING_JOBS.pop(0)
+    signaled = ev.wait(timeout=timeout)
+    with VISION_LOCK:
+        VISION_JOB_EVENTS.pop(job_id, None)
+        res = VISION_JOB_RESULTS.pop(job_id, None)
+    if signaled and res:
+        return res
+    return None
+
+
 def analyze_vehicle_image(jpeg_bytes: bytes) -> dict[str, Any]:
-    """Identify vehicle make, model, color, type, and license plate via Ollama (local) or Gemini Vision."""
+    """Identify vehicle make, model, color, type, and license plate via Local Mac Ollama Worker, direct Ollama, or Gemini Vision."""
     whatsapp.load_dotenv()
+    # 1. Prefer Local Mac Ollama Vision Worker when online (100% FREE, UNLIMITED, ZERO 429!)
+    local_worker_res = dispatch_local_vision_job(jpeg_bytes)
+    if local_worker_res is not None:
+        return local_worker_res
+
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
     prompt = (
         "You are an expert automotive forensics & ALPR analyst inspecting a security camera image of a vehicle in Puerto Rico / USA. "
@@ -749,6 +789,25 @@ class SentinelHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/vision/poll":
+            qs = parse_qs(parsed.query)
+            provided_key = (qs.get("key", [""])[0] or self.headers.get("X-Device-Key") or "").strip()
+            if not hmac.compare_digest(provided_key, get_gate_device_key()):
+                self._send_json({"error": "Invalid device key."}, HTTPStatus.UNAUTHORIZED)
+                return
+            global VISION_WORKER_LAST_SEEN
+            now_ts = time.time()
+            job = None
+            with VISION_LOCK:
+                VISION_WORKER_LAST_SEEN = now_ts
+                while VISION_PENDING_JOBS:
+                    cand = VISION_PENDING_JOBS.pop(0)
+                    if (now_ts - cand["created_at"]) <= 30.0:
+                        job = cand
+                        break
+            self._send_json({"ok": True, "job": job})
+            return
+
         if path == "/api/gate/poll":
             qs = parse_qs(parsed.query)
             provided_key = qs.get("key", [""])[0].strip()
@@ -993,6 +1052,27 @@ class SentinelHandler(BaseHTTPRequestHandler):
             cam_id = int(cam_push_match.group(1))
             CAMERA_LIVE_FRAMES[cam_id] = (raw_bytes, time.time())
             self._send_json({"ok": True, "camera_id": cam_id, "bytes": len(raw_bytes)})
+            return
+
+        vision_res_match = re.fullmatch(r"/api/vision/result/([^/]+)", path)
+        if vision_res_match:
+            qs = parse_qs(parsed.query)
+            provided_key = (qs.get("key", [""])[0] or self.headers.get("X-Device-Key") or "").strip()
+            if not hmac.compare_digest(provided_key, get_gate_device_key()):
+                self._send_json({"error": "Invalid device key."}, HTTPStatus.UNAUTHORIZED)
+                return
+            try:
+                res_body = self._read_json_body()
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            job_id = vision_res_match.group(1)
+            with VISION_LOCK:
+                VISION_JOB_RESULTS[job_id] = res_body
+                ev = VISION_JOB_EVENTS.get(job_id)
+                if ev:
+                    ev.set()
+            self._send_json({"ok": True, "job_id": job_id})
             return
 
         cam_audio_push_match = re.fullmatch(r"/api/cameras/(\d+)/push-audio", path)

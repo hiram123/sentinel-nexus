@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -386,10 +387,122 @@ def fetch_dashboard_cameras(base_url: str, admin_pin: str, ssl_ctx: ssl.SSLConte
         return data.get("cameras") or []
 
 
+def run_local_ollama_vision_worker(
+    base_url: str, key: str, ssl_ctx: ssl.SSLContext, ollama_url: str = "http://127.0.0.1:11434", model: str = "qwen2.5vl:3b"
+) -> None:
+    """Polls Render for vehicle vision jobs and solves them 100% locally & free on Apple Silicon via Ollama."""
+    prompt = (
+        "You are an expert automotive forensics & ALPR analyst inspecting a security camera image of a vehicle in Puerto Rico / USA. "
+        "Focus ONLY on the LARGEST, CLOSEST FOREGROUND vehicle centered in the image (ignore smaller cars parked behind it). "
+        "Read the front/rear brand emblem carefully first (e.g. Nissan circle + V-Motion = Kicks/Versa/Sentra; Mazda = Mazda3/CX-5; "
+        "Hyundai = Elantra/Ioniq/Tucson; Toyota = Corolla/Yaris/RAV4). "
+        "Reply ONLY with a single JSON object (no markdown) with keys: "
+        "make (exact brand like Nissan, Mazda, Toyota, Honda, Ford, Hyundai, Kia, Mitsubishi, Chevrolet, or Desconocido), "
+        "model (exact model like Kicks, Versa, 3, Corolla, Yaris, RAV4, Civic, Mirage, Elantra, Ioniq 6, F-150, or Desconocido), "
+        "color (in Spanish like Blanco, Negro, Rojo, Gris, Plata, Azul, or Desconocido), "
+        "vehicle_type (SUV, Crossover, Sedan, Hatchback, Pickup, Van, Moto, Camion, or Vehiculo), "
+        "plate_number (exact alphanumeric license plate characters if clearly readable, otherwise empty string), "
+        "detected (boolean true if a vehicle is clearly visible)."
+    )
+
+    def _ollama_ready() -> bool:
+        try:
+            with urllib.request.urlopen(f"{ollama_url}/api/tags", timeout=2) as r:
+                data = json.loads(r.read().decode("utf-8"))
+                models = [m.get("name", "") for m in (data.get("models") or [])]
+                return any(m.startswith(model.split(":")[0]) for m in models)
+        except Exception:
+            return False
+
+    announced = False
+    while True:
+        if not _ollama_ready():
+            time.sleep(5)
+            continue
+        if not announced:
+            print(f"[OLLAMA-VISION] Local Apple M4 Vision AI ready ({model}) — 100% FREE & UNLIMITED!", flush=True)
+            announced = True
+        try:
+            poll_url = f"{base_url.rstrip('/')}/api/vision/poll?key={urllib.parse.quote(key)}"
+            with urllib.request.urlopen(poll_url, timeout=8, context=ssl_ctx) as resp:
+                pdata = json.loads(resp.read().decode("utf-8"))
+            job = pdata.get("job")
+            if not job:
+                time.sleep(1.0)
+                continue
+            job_id = job["job_id"]
+            b64_img = job["image_b64"]
+            t0 = time.time()
+            try:
+                ollama_payload = json.dumps(
+                    {
+                        "model": model,
+                        "prompt": prompt,
+                        "images": [b64_img],
+                        "stream": False,
+                        "format": "json",
+                        "options": {"temperature": 0.0},
+                    }
+                ).encode("utf-8")
+                oreq = urllib.request.Request(
+                    f"{ollama_url}/api/generate",
+                    data=ollama_payload,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(oreq, timeout=25) as oresp:
+                    odata = json.loads(oresp.read().decode("utf-8"))
+                raw_text = str(odata.get("response") or "").strip()
+                m = re.search(r"\{.*\}", raw_text, re.S)
+                parsed = json.loads(m.group(0)) if m else json.loads(raw_text)
+                make = str(parsed.get("make") or "Desconocido").strip()
+                model_name = str(parsed.get("model") or "").strip()
+                color = str(parsed.get("color") or "").strip()
+                vtype = str(parsed.get("vehicle_type") or "Vehículo").strip()
+                plate = re.sub(r"[^A-Z0-9]", "", str(parsed.get("plate_number") or "").upper())[:12]
+                detected = bool(parsed.get("detected", True))
+                parts_lbl = [p for p in (make, model_name, color) if p and p.lower() not in {"unknown", "desconocido", "none"}]
+                label = " ".join(parts_lbl) if parts_lbl else vtype
+                summary = f"{label} ({vtype})" + (f" • Tablilla: {plate}" if plate else "")
+                result_payload = {
+                    "ok": True,
+                    "provider": f"ollama-local:{model}",
+                    "detected": detected,
+                    "make": make,
+                    "model": model_name,
+                    "color": color,
+                    "vehicle_type": vtype,
+                    "plate_number": plate,
+                    "label": label,
+                    "summary": summary,
+                }
+                print(f"[OLLAMA-VISION] Solved {job_id} in {time.time() - t0:.1f}s -> {summary}", flush=True)
+            except Exception as exc:
+                result_payload = {"ok": False, "error": f"Local Ollama error: {exc}"}
+                print(f"[OLLAMA-VISION] Error on {job_id}: {exc}", flush=True)
+
+            post_url = f"{base_url.rstrip('/')}/api/vision/result/{urllib.parse.quote(job_id)}?key={urllib.parse.quote(key)}"
+            preq = urllib.request.Request(
+                post_url,
+                data=json.dumps(result_payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(preq, timeout=10, context=ssl_ctx) as presp:
+                presp.read()
+        except Exception:
+            time.sleep(2.5)
+
+
 def auto_sync_loop(base_url: str, key: str, admin_pin: str, fps: float, width: int) -> None:
     ffmpeg = find_ffmpeg()
     ssl_ctx = build_cloud_ssl_context()
     workers: dict[int, CameraWorker] = {}
+    threading.Thread(
+        target=run_local_ollama_vision_worker,
+        args=(base_url, key, ssl_ctx, os.getenv("OLLAMA_URL", "http://127.0.0.1:11434"), os.getenv("OLLAMA_VISION_MODEL", "qwen2.5vl:3b")),
+        daemon=True,
+    ).start()
 
     print("============================================================", flush=True)
     print("  SENTINEL NEXUS — AUTO-SYNC MULTI-CAMERA BRIDGE", flush=True)
