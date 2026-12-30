@@ -1549,7 +1549,7 @@
             <div class="cam-zoom-layer" id="lprZoomLayer">
               <video id="lprLiveVideo" autoplay playsinline muted></video>
               <img id="lprLiveImg" alt="LPR Camera Stream" />
-              <canvas class="cam-overlay" id="lprOverlayCanvas" width="640" height="360"></canvas>
+              <canvas class="cam-overlay" id="lprOverlayCanvas" width="1280" height="720"></canvas>
             </div>
             <div class="cam-controls-overlay" onclick="event.stopPropagation()">
               <button type="button" class="cam-ctrl-btn" id="lprAudioBtn" onclick="toggleCameraAudio('lpr')" title="Listen to this camera only (mutes others)">AUDIO OFF</button>
@@ -1614,7 +1614,7 @@
             <div class="cam-zoom-layer" id="faceZoomLayer">
               <video id="faceGateVideo" autoplay playsinline muted></video>
               <img id="faceGateImg" alt="Face Camera Stream" />
-              <canvas class="cam-overlay" id="faceOverlayCanvas" width="640" height="360"></canvas>
+              <canvas class="cam-overlay" id="faceOverlayCanvas" width="1280" height="720"></canvas>
             </div>
             <div class="cam-controls-overlay" onclick="event.stopPropagation()">
               <button type="button" class="cam-ctrl-btn" id="faceAudioBtn" onclick="toggleCameraAudio('face')" title="Listen to this camera only (mutes others)">AUDIO OFF</button>
@@ -1680,6 +1680,11 @@
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;">
               <input type="checkbox" id="hudShowFaces" checked style="width:auto;" /> Rostros
             </label>
+            <select id="hudMinConf" style="width:auto; padding:6px 10px; font-size:0.8rem;" title="Confianza mínima de la IA (sube este valor para eliminar falsos positivos como postes o sillas)">
+              <option value="0.40">Sensibilidad IA: Alta (40%)</option>
+              <option value="0.55" selected>Sensibilidad IA: Normal (55% — Recomendada)</option>
+              <option value="0.70">Sensibilidad IA: Estricta (70%)</option>
+            </select>
             <select id="hudOverrideMode" style="width:auto; padding:6px 10px; font-size:0.8rem;" title="Etiqueta automática o manual para los cuadritos">
               <option value="auto">Modo: Automático (IA + Base de Datos)</option>
               <option value="resident">Forzar etiqueta: Residente</option>
@@ -3852,12 +3857,32 @@
       }
     };
 
+    function pointInPolygon(px, py, pts) {
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const xi = pts[i].nx, yi = pts[i].ny;
+        const xj = pts[j].nx, yj = pts[j].ny;
+        const intersect = ((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-9) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
     function isBoxInsideZone(role, b) {
       const z = camZones[role];
       if (!z) return true;
       const cx = b.nx + b.nw / 2;
       const cy = b.ny + b.nh / 2;
-      // Match if center is inside zone OR strong overlap with zone
+      if (Array.isArray(z.points) && z.points.length >= 3) {
+        if (pointInPolygon(cx, cy, z.points)) return true;
+        // Also check bottom-center (feet / tires) and corners for partial entry
+        const samples = [
+          [cx, b.ny + b.nh * 0.85],
+          [b.nx + b.nw * 0.25, cy],
+          [b.nx + b.nw * 0.75, cy],
+        ];
+        return samples.some(([sx, sy]) => pointInPolygon(sx, sy, z.points));
+      }
       if (cx >= z.nx && cx <= z.nx + z.nw && cy >= z.ny && cy <= z.ny + z.nh) return true;
       const ix0 = Math.max(b.nx, z.nx), iy0 = Math.max(b.ny, z.ny);
       const ix1 = Math.min(b.nx + b.nw, z.nx + z.nw), iy1 = Math.min(b.ny + b.nh, z.ny + z.nh);
@@ -3890,21 +3915,42 @@
         applyCamTransform(stageId);
       }, { passive: false });
 
+      const appendDraftPt = (clientX, clientY) => {
+        if (!zoneDraft || zoneDraft.role !== role) return;
+        const pt = stageNormPoint(clientX, clientY);
+        const last = zoneDraft.points[zoneDraft.points.length - 1];
+        if (!last || Math.hypot(pt.nx - last.nx, pt.ny - last.ny) >= 0.008) {
+          zoneDraft.points.push(pt);
+        }
+      };
+
       const finishDrawRect = () => {
         if (!zoneDraft || zoneDraft.role !== role) return;
         const kind = zoneDraft.kind || "zone";
-        const nx = Math.min(zoneDraft.x0, zoneDraft.x1);
-        const ny = Math.min(zoneDraft.y0, zoneDraft.y1);
-        const nw = Math.abs(zoneDraft.x1 - zoneDraft.x0);
-        const nh = Math.abs(zoneDraft.y1 - zoneDraft.y0);
+        const pts = zoneDraft.points || [];
         zoneDraft = null;
-        if (nw < 0.04 || nh < 0.04) return;
+        if (pts.length < 3) return;
+        let minX = 1, maxX = 0, minY = 1, maxY = 0;
+        for (const p of pts) {
+          if (p.nx < minX) minX = p.nx;
+          if (p.nx > maxX) maxX = p.nx;
+          if (p.ny < minY) minY = p.ny;
+          if (p.ny > maxY) maxY = p.ny;
+        }
+        const nx = minX, ny = minY, nw = maxX - minX, nh = maxY - minY;
+        if (nw < 0.03 || nh < 0.03) return;
         drawZoneModeRole = null;
         if (kind === "target") {
+          // Store custom drawn silhouette normalized [0..1] inside its bounding box so it tracks & scales smoothly!
+          const relPoints = pts.map((p) => ({
+            rx: (p.nx - nx) / Math.max(0.001, nw),
+            ry: (p.ny - ny) / Math.max(0.001, nh),
+          }));
           lockedCamTags[role] = {
             category: "suspicious",
             label: "TRACKING • FLAGGED",
             nx, ny, nw, nh,
+            relPoints,
             lockedAt: Date.now(),
           };
           const unlockBtn = document.getElementById(role === "lpr" ? "lprUnlockTagBtn" : "faceUnlockTagBtn");
@@ -3914,15 +3960,15 @@
           const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
           if (banner) {
             banner.className = "banner err show";
-            banner.textContent = "TARGET LOCKED & TRACKING — following this specific person. Press REC if you want to record, or UNLOCK to release.";
+            banner.textContent = "CUSTOM SHAPE LOCKED & TRACKING — following this target. Press REC to record, or UNLOCK to release.";
           }
         } else {
-          camZones[role] = { nx, ny, nw, nh };
+          camZones[role] = { nx, ny, nw, nh, points: pts };
           saveCamZones();
           const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
           if (banner) {
             banner.className = "banner ok show";
-            banner.textContent = "CUSTOM ZONE SAVED — AI will only monitor inside your drawn rectangle.";
+            banner.textContent = "CUSTOM FREEFORM ZONE SAVED — AI now monitors strictly inside your drawn shape.";
           }
         }
       };
@@ -3931,7 +3977,7 @@
         if (e.target.closest(".cam-controls-overlay") || e.target.closest(".cam-box-popover") || e.target.closest(".cam-fs-quicktags")) return;
         if (drawZoneModeRole === role) {
           const pt = stageNormPoint(e.clientX, e.clientY);
-          zoneDraft = { role, kind: drawModeKind, x0: pt.nx, y0: pt.ny, x1: pt.nx, y1: pt.ny };
+          zoneDraft = { role, kind: drawModeKind, points: [pt] };
           moved = true;
           return;
         }
@@ -3941,9 +3987,7 @@
       });
       window.addEventListener("mousemove", (e) => {
         if (zoneDraft && zoneDraft.role === role) {
-          const pt = stageNormPoint(e.clientX, e.clientY);
-          zoneDraft.x1 = pt.nx;
-          zoneDraft.y1 = pt.ny;
+          appendDraftPt(e.clientX, e.clientY);
           return;
         }
         if (!dragging || st.scale <= 1) return;
@@ -3997,7 +4041,7 @@
         if (e.target.closest(".cam-controls-overlay") || e.target.closest(".cam-box-popover") || e.target.closest(".cam-fs-quicktags")) return;
         if (drawZoneModeRole === role && e.touches.length === 1) {
           const pt = stageNormPoint(e.touches[0].clientX, e.touches[0].clientY);
-          zoneDraft = { role, kind: drawModeKind, x0: pt.nx, y0: pt.ny, x1: pt.nx, y1: pt.ny };
+          zoneDraft = { role, kind: drawModeKind, points: [pt] };
           moved = true;
           return;
         }
@@ -4015,9 +4059,7 @@
         if (e.target.closest(".cam-controls-overlay")) return;
         if (zoneDraft && zoneDraft.role === role && e.touches.length === 1) {
           e.preventDefault();
-          const pt = stageNormPoint(e.touches[0].clientX, e.touches[0].clientY);
-          zoneDraft.x1 = pt.nx;
-          zoneDraft.y1 = pt.ny;
+          appendDraftPt(e.touches[0].clientX, e.touches[0].clientY);
           return;
         }
         if (e.touches.length === 2 && pinchStartDist > 0) {
@@ -4438,8 +4480,10 @@
         try {
           const sw = src.naturalWidth || src.videoWidth || 640;
           const sh = src.naturalHeight || src.videoHeight || 360;
-          // Prefer tight crop around the actual detected vehicle box (+12% padding) so brand emblems & plates are razor sharp!
-          const vehBox = (latestObjBoxes[role] || []).find((b) => b.category === "vehicle");
+          // Prefer tight crop around the LARGEST / CLOSEST detected vehicle (+12% padding) so brand emblems & plates are razor sharp!
+          const vehCandidates = (latestObjBoxes[role] || []).filter((b) => b.category === "vehicle");
+          vehCandidates.sort((a, b) => (b.nw * b.nh) - (a.nw * a.nh));
+          const vehBox = vehCandidates[0] || null;
           const roi = vehBox
             ? {
                 nx: Math.max(0, vehBox.nx - 0.08),
@@ -4500,8 +4544,10 @@
           return;
         }
         if (data.deduplicated) return;
-        const boxes = renderedCamBoxes[role] || [];
-        const best = boxes.length ? boxes[boxes.length - 1] : (z || { nx: 0.12, ny: 0.18, nw: 0.76, nh: 0.64 });
+        // Anchor the AI brand/plate badge to the EXACT vehicle that was analyzed (never jump to another parked car!)
+        const vehList = (latestObjBoxes[role] || []).filter((b) => b.category === "vehicle");
+        vehList.sort((a, b) => (b.nw * b.nh) - (a.nw * a.nh));
+        const best = vehList[0] || (z || { nx: 0.12, ny: 0.18, nw: 0.76, nh: 0.64 });
         lockedCamTags[role] = {
           category: "vehicle",
           label: data.summary || data.label || "VEHÍCULO",
@@ -4510,6 +4556,7 @@
           nw: best.nw,
           nh: best.nh,
           lockedAt: Date.now(),
+          expiresAt: Date.now() + 12000, // Auto-clear AI vehicle badge after 12s so it never sticks onto other cars
         };
         const unlockBtn = document.getElementById(role === "lpr" ? "lprUnlockTagBtn" : "faceUnlockTagBtn");
         if (unlockBtn) unlockBtn.style.display = "inline-flex";
@@ -4788,6 +4835,7 @@
       autoVehicleAi: false,
       showMotion: false,
       showFaces: true,
+      minConf: 0.55,
       override: "auto",
       resident:   { color: "#22c55e", label: "RESIDENTE" },
       common:     { color: "#38bdf8", label: "PERSONA COMÚN" },
@@ -4814,6 +4862,7 @@
       setChk("hudAutoVehicleAi", Boolean(hudCfg.autoVehicleAi));
       setChk("hudShowMotion", Boolean(hudCfg.showMotion));
       setChk("hudShowFaces", hudCfg.showFaces !== false);
+      setVal("hudMinConf", String(hudCfg.minConf || 0.55));
       setVal("hudOverrideMode", hudCfg.override || "auto");
       setVal("hudColorResident", (hudCfg.resident || HUD_DEFAULTS.resident).color);
       setVal("hudLabelResident", (hudCfg.resident || HUD_DEFAULTS.resident).label);
@@ -4836,6 +4885,7 @@
         autoVehicleAi: document.getElementById("hudAutoVehicleAi")?.checked ?? true,
         showMotion: document.getElementById("hudShowMotion")?.checked ?? false,
         showFaces: document.getElementById("hudShowFaces")?.checked ?? true,
+        minConf: parseFloat(document.getElementById("hudMinConf")?.value || "0.55") || 0.55,
         override: document.getElementById("hudOverrideMode")?.value || "auto",
         resident:   { color: document.getElementById("hudColorResident")?.value || "#22c55e", label: (document.getElementById("hudLabelResident")?.value || "RESIDENTE").trim() || "RESIDENTE" },
         common:     { color: document.getElementById("hudColorCommon")?.value || "#38bdf8", label: (document.getElementById("hudLabelCommon")?.value || "PERSONA COMÚN").trim() || "PERSONA COMÚN" },
@@ -4848,7 +4898,7 @@
       try { localStorage.setItem("sentinel_hud_boxes_v3", JSON.stringify(hudCfg)); } catch (_) {}
     }
     applyHudConfigToInputs();
-    ["hudShowObjects","hudAutoVehicleAi","hudShowMotion","hudShowFaces","hudOverrideMode","hudColorResident","hudLabelResident","hudColorCommon","hudLabelCommon","hudColorSuspicious","hudLabelSuspicious","hudColorDog","hudLabelDog","hudColorCat","hudLabelCat","hudColorVehicle","hudLabelVehicle","hudColorMotion","hudLabelMotion"].forEach((id) => {
+    ["hudShowObjects","hudAutoVehicleAi","hudShowMotion","hudShowFaces","hudMinConf","hudOverrideMode","hudColorResident","hudLabelResident","hudColorCommon","hudLabelCommon","hudColorSuspicious","hudLabelSuspicious","hudColorDog","hudLabelDog","hudColorCat","hudLabelCat","hudColorVehicle","hudLabelVehicle","hudColorMotion","hudLabelMotion"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.addEventListener("input", syncHudConfigFromInputs);
       if (el) el.addEventListener("change", syncHudConfigFromInputs);
@@ -4937,7 +4987,8 @@
           } catch (_) {
             continue;
           }
-          const preds = await model.detect(cocoSnapCanvas, 15, 0.28);
+          const minConf = Math.max(0.35, Math.min(0.85, Number(hudCfg.minConf) || 0.55));
+          const preds = await model.detect(cocoSnapCanvas, 12, minConf);
           const mapped = (preds || [])
             .map((p) => mapCocoPrediction(p, cocoSnapCanvas.width, cocoSnapCanvas.height))
             .filter(Boolean)
@@ -5054,16 +5105,16 @@
     function drawHudBox(ctx, x, y, w, h, color, labelText, dashed = false) {
       ctx.save();
       ctx.strokeStyle = color;
-      ctx.lineWidth = dashed ? 2 : 2.5;
+      ctx.lineWidth = dashed ? 1.5 : 2;
       ctx.shadowColor = color;
-      ctx.shadowBlur = 10;
-      if (dashed) ctx.setLineDash([6, 5]);
+      ctx.shadowBlur = 8;
+      if (dashed) ctx.setLineDash([7, 5]);
       ctx.strokeRect(x, y, w, h);
       ctx.setLineDash([]);
 
-      // Futuristic corner brackets
-      const cLen = Math.min(18, Math.max(8, Math.min(w, h) * 0.25));
-      ctx.lineWidth = 3.5;
+      // Sleek tactical corner brackets
+      const cLen = Math.min(20, Math.max(8, Math.min(w, h) * 0.22));
+      ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(x, y + cLen); ctx.lineTo(x, y); ctx.lineTo(x + cLen, y);
       ctx.moveTo(x + w - cLen, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + cLen);
@@ -5071,18 +5122,22 @@
       ctx.moveTo(x + w - cLen, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - cLen);
       ctx.stroke();
 
-      // Label tag pill
+      // Compact futuristic glass HUD label pill (never giant or blocking video)
       ctx.shadowBlur = 0;
-      ctx.font = "700 13px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+      ctx.font = "700 13px ui-monospace, SFMono-Regular, Menlo, sans-serif";
       const padX = 7;
       const textW = ctx.measureText(labelText).width;
       const pillW = textW + padX * 2;
-      const pillH = 22;
-      const pillY = y >= pillH + 4 ? y - pillH - 3 : y + 4;
+      const pillH = 20;
+      const pillX = Math.max(2, Math.min(ctx.canvas.width - pillW - 2, x));
+      const pillY = y >= pillH + 5 ? y - pillH - 4 : y + 4;
+      ctx.fillStyle = "rgba(2, 6, 23, 0.84)";
+      ctx.fillRect(pillX, pillY, pillW, pillH);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(pillX, pillY, pillW, pillH);
       ctx.fillStyle = color;
-      ctx.fillRect(x, pillY, pillW, pillH);
-      ctx.fillStyle = "#020617";
-      ctx.fillText(labelText, x + padX, pillY + 15);
+      ctx.fillText(labelText, pillX + padX, pillY + 14);
       ctx.restore();
     }
 
@@ -5192,37 +5247,63 @@
       ctx.clearRect(0, 0, ov.width, ov.height);
       const src = getSourceElForCam(role);
       const frameBoxes = [];
-      // Draw saved Custom Detection Zone (shaded mask outside zone + glowing active border)
-      const activeZone = (zoneDraft && zoneDraft.role === role)
-        ? {
-            nx: Math.min(zoneDraft.x0, zoneDraft.x1),
-            ny: Math.min(zoneDraft.y0, zoneDraft.y1),
-            nw: Math.abs(zoneDraft.x1 - zoneDraft.x0),
-            nh: Math.abs(zoneDraft.y1 - zoneDraft.y0),
-            draft: true,
-          }
-        : camZones[role];
-      if (activeZone && activeZone.nw > 0.01 && activeZone.nh > 0.01) {
-        const zx = activeZone.nx * ov.width;
-        const zy = activeZone.ny * ov.height;
-        const zw = activeZone.nw * ov.width;
-        const zh = activeZone.nh * ov.height;
+      // Draw saved Custom Detection Zone (freeform polygon OR legacy rect) + live lasso while drawing
+      const savedZone = camZones[role];
+      if (savedZone && !(zoneDraft && zoneDraft.role === role && zoneDraft.kind === "zone")) {
         ctx.save();
         ctx.fillStyle = "rgba(2, 6, 23, 0.42)";
         ctx.beginPath();
         ctx.rect(0, 0, ov.width, ov.height);
-        ctx.rect(zx, zy, zw, zh);
+        if (Array.isArray(savedZone.points) && savedZone.points.length >= 3) {
+          ctx.moveTo(savedZone.points[0].nx * ov.width, savedZone.points[0].ny * ov.height);
+          for (let i = 1; i < savedZone.points.length; i++) {
+            ctx.lineTo(savedZone.points[i].nx * ov.width, savedZone.points[i].ny * ov.height);
+          }
+          ctx.closePath();
+        } else {
+          ctx.rect(savedZone.nx * ov.width, savedZone.ny * ov.height, savedZone.nw * ov.width, savedZone.nh * ov.height);
+        }
         ctx.fill("evenodd");
-        ctx.strokeStyle = activeZone.draft ? "#facc15" : "#38bdf8";
+        ctx.strokeStyle = "#38bdf8";
         ctx.lineWidth = 2.5;
         ctx.setLineDash([8, 6]);
-        ctx.strokeRect(zx, zy, zw, zh);
+        ctx.beginPath();
+        if (Array.isArray(savedZone.points) && savedZone.points.length >= 3) {
+          ctx.moveTo(savedZone.points[0].nx * ov.width, savedZone.points[0].ny * ov.height);
+          for (let i = 1; i < savedZone.points.length; i++) {
+            ctx.lineTo(savedZone.points[i].nx * ov.width, savedZone.points[i].ny * ov.height);
+          }
+          ctx.closePath();
+        } else {
+          ctx.rect(savedZone.nx * ov.width, savedZone.ny * ov.height, savedZone.nw * ov.width, savedZone.nh * ov.height);
+        }
+        ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = activeZone.draft ? "#facc15" : "#38bdf8";
-        ctx.fillRect(zx, Math.max(0, zy - 20), 126, 20);
+        const lx = savedZone.nx * ov.width, ly = Math.max(0, savedZone.ny * ov.height - 20);
+        ctx.fillStyle = "#38bdf8";
+        ctx.fillRect(lx, ly, 108, 20);
         ctx.fillStyle = "#020617";
         ctx.font = "800 11px -apple-system, BlinkMacSystemFont, sans-serif";
-        ctx.fillText(activeZone.draft ? "DRAWING ZONE..." : "ACTIVE ZONE", zx + 6, Math.max(14, zy - 6));
+        ctx.fillText("ACTIVE ZONE", lx + 8, ly + 14);
+        ctx.restore();
+      }
+      if (zoneDraft && zoneDraft.role === role && zoneDraft.points && zoneDraft.points.length >= 2) {
+        const isTarget = zoneDraft.kind === "target";
+        const clr = isTarget ? "#ef4444" : "#facc15";
+        ctx.save();
+        ctx.strokeStyle = clr;
+        ctx.fillStyle = isTarget ? "rgba(239, 68, 68, 0.16)" : "rgba(250, 204, 21, 0.14)";
+        ctx.lineWidth = 3;
+        ctx.shadowColor = clr;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.moveTo(zoneDraft.points[0].nx * ov.width, zoneDraft.points[0].ny * ov.height);
+        for (let i = 1; i < zoneDraft.points.length; i++) {
+          ctx.lineTo(zoneDraft.points[i].nx * ov.width, zoneDraft.points[i].ny * ov.height);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
         ctx.restore();
       }
       const motionBoxes = (src && hudCfg.showMotion)
@@ -5236,13 +5317,17 @@
         ? (latestFaceBoxes = latestFaceBoxes.filter((fb) => now - fb.ts < 3500)).filter((fb) => !fb.role || fb.role === role || (includeFaces && !fb.role))
         : [];
 
-      // If user locked a tag (e.g., SOSPECHOSO) on a box, track the closest moving/detected box smoothly!
-      const lock = lockedCamTags[role];
+      // If user locked a tag (or AI labeled a vehicle), track ONLY within tight radius so it never jumps to another parked car!
+      let lock = lockedCamTags[role];
+      if (lock && lock.expiresAt && now > lock.expiresAt) {
+        lockedCamTags[role] = null;
+        lock = null;
+      }
       if (lock) {
         const candidates = [...faceList, ...objList, ...motionBoxes];
         if (candidates.length) {
           const lx = lock.nx + lock.nw / 2, ly = lock.ny + lock.nh / 2;
-          let nearest = null, bestD = 0.45;
+          let nearest = null, bestD = 0.22;
           for (const c of candidates) {
             const d = Math.hypot((c.nx + c.nw / 2) - lx, (c.ny + c.nh / 2) - ly);
             if (d < bestD) { bestD = d; nearest = c; }
@@ -5281,7 +5366,40 @@
         const recTag = camRecorders[role] ? " ● REC" : "";
         const lockText = lock.label || styleObj.label;
         frameBoxes.push({ nx: lock.nx, ny: lock.ny, nw: lock.nw, nh: lock.nh });
-        drawHudBox(ctx, lock.nx * ov.width, lock.ny * ov.height, lock.nw * ov.width, lock.nh * ov.height, styleObj.color, `LOCKED • ${lockText}${recTag}`, false);
+        if (Array.isArray(lock.relPoints) && lock.relPoints.length >= 3) {
+          ctx.save();
+          ctx.strokeStyle = styleObj.color;
+          ctx.fillStyle = "rgba(239, 68, 68, 0.14)";
+          ctx.lineWidth = 3;
+          ctx.shadowColor = styleObj.color;
+          ctx.shadowBlur = 12;
+          ctx.beginPath();
+          const p0x = (lock.nx + lock.relPoints[0].rx * lock.nw) * ov.width;
+          const p0y = (lock.ny + lock.relPoints[0].ry * lock.nh) * ov.height;
+          ctx.moveTo(p0x, p0y);
+          for (let i = 1; i < lock.relPoints.length; i++) {
+            ctx.lineTo(
+              (lock.nx + lock.relPoints[i].rx * lock.nw) * ov.width,
+              (lock.ny + lock.relPoints[i].ry * lock.nh) * ov.height
+            );
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+          const txt = `LOCKED • ${lockText}${recTag}`;
+          ctx.font = "700 13px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+          const pillW = ctx.measureText(txt).width + 14;
+          const px = lock.nx * ov.width;
+          const py = Math.max(2, lock.ny * ov.height - 24);
+          ctx.fillStyle = styleObj.color;
+          ctx.fillRect(px, py, pillW, 22);
+          ctx.fillStyle = "#020617";
+          ctx.fillText(txt, px + 7, py + 15);
+          ctx.restore();
+        } else {
+          drawHudBox(ctx, lock.nx * ov.width, lock.ny * ov.height, lock.nw * ov.width, lock.nh * ov.height, styleObj.color, `LOCKED • ${lockText}${recTag}`, false);
+        }
       }
       renderedCamBoxes[role] = frameBoxes;
     }
