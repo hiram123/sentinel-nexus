@@ -149,13 +149,14 @@ def analyze_vehicle_image(jpeg_bytes: bytes) -> dict[str, Any]:
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
     prompt = (
         "You are an expert automotive forensics & ALPR analyst inspecting a security camera image of a vehicle in Puerto Rico / USA. "
-        "Carefully examine the front grille shape (e.g., Nissan V-Motion vs Toyota/Honda/Hyundai/Kia), hood creases, headlight/taillight geometry, "
-        "side window C-pillar line, rear trunk/bumper shape, and brand emblem before deciding the make and model. Do NOT confuse Nissan Versa with Toyota Yaris. "
+        "Focus ONLY on the LARGEST, CLOSEST FOREGROUND vehicle centered in the image (ignore smaller cars parked behind it). "
+        "Read the front/rear brand emblem carefully first (e.g. Nissan circle emblem + V-Motion chrome grille = Nissan Kicks, Versa, Sentra, Rogue; "
+        "Hyundai slanted H = Elantra/Tucson; Toyota oval = Corolla/Yaris/RAV4). Examine grille, headlights, C-pillar, and ride height (SUV/Crossover vs Sedan). "
         "Reply ONLY with a single JSON object (no markdown) with keys: "
-        "make (exact brand like Nissan, Toyota, Honda, Ford, Hyundai, Kia, Chevrolet, or Desconocido), "
-        "model (exact model like Versa, Sentra, Corolla, Yaris, RAV4, Civic, F-150, or Desconocido), "
+        "make (exact brand like Nissan, Toyota, Honda, Ford, Hyundai, Kia, Mitsubishi, Chevrolet, or Desconocido), "
+        "model (exact model like Kicks, Versa, Sentra, Rogue, Corolla, Yaris, RAV4, Civic, Mirage, Elantra, F-150, or Desconocido), "
         "color (in Spanish like Blanco, Negro, Rojo, Gris, Plata, Azul, or Desconocido), "
-        "vehicle_type (Sedan, SUV, Hatchback, Pickup, Van, Moto, Camion, or Vehiculo), "
+        "vehicle_type (SUV, Crossover, Sedan, Hatchback, Pickup, Van, Moto, Camion, or Vehiculo), "
         "plate_number (exact alphanumeric license plate characters if clearly readable, otherwise empty string), "
         "detected (boolean true if a vehicle is clearly visible)."
     )
@@ -1542,10 +1543,11 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 self._send_json(ai_res, HTTPStatus.OK)
                 return
 
-            # Always log analyzed vehicles (brand/model/color + plate if readable + clickable screenshot!)
+            # Always log analyzed vehicles (BOTH zoomed-in vehicle crop AND full wide camera frame!)
             plate = ai_res.get("plate_number") or ""
             plate_match = None
             thumb_data = db._sanitize_photo_data(body.get("thumb_data") or body.get("photo_data"))
+            full_photo_data = db._sanitize_photo_data(body.get("full_photo_data"))
             if not thumb_data and len(jpeg_bytes) <= 220000:
                 thumb_data = "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes).decode("ascii")
 
@@ -1617,6 +1619,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                             "owner_name": display_owner[:120],
                             "gate_opened": gate_opened,
                             "photo_data": thumb_data,
+                            "full_photo_data": full_photo_data,
                         }
                     )
                     plate_match = {

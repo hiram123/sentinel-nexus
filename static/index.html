@@ -1173,6 +1173,173 @@
       font-size: 0.9rem;
     }
 
+    .cam-card-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .cam-more-tools > summary {
+      display: none;
+    }
+    .cam-more-body {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .hud-collapse-card > summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-weight: 800;
+    }
+    .hud-collapse-card > summary::-webkit-details-marker { display: none; }
+    .hud-collapse-card[open] > summary { margin-bottom: 12px; }
+    .lightbox-stage {
+      position: relative;
+      display: inline-block;
+      max-width: 100%;
+    }
+    .lightbox-pip {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      width: min(34%, 260px);
+      border-radius: 10px;
+      border: 2px solid #38bdf8;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.75);
+      background: #020617;
+      cursor: pointer;
+      display: none;
+      z-index: 4;
+      transition: transform 0.14s ease;
+    }
+    .lightbox-pip:hover { transform: scale(1.04); }
+    .lightbox-pip-tag {
+      position: absolute;
+      right: 18px;
+      bottom: 18px;
+      z-index: 5;
+      background: rgba(2, 6, 23, 0.82);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      border-radius: 5px;
+      padding: 2px 6px;
+      font-size: 0.65rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      pointer-events: none;
+      display: none;
+    }
+
+    @media (max-width: 767px) {
+      #view-cameras .cam-dual-grid {
+        gap: 14px;
+      }
+      #view-cameras .cam-card-wrap {
+        padding: 0;
+        overflow: hidden;
+        border-radius: 16px;
+        gap: 0;
+        background: #0d1526;
+      }
+      #view-cameras .cam-card-wrap > .card-head {
+        order: 2;
+        padding: 10px 12px 6px;
+        margin-bottom: 0;
+      }
+      #view-cameras .cam-card-wrap > .cam-select-bar {
+        order: 3;
+        padding: 0 12px 8px;
+      }
+      #view-cameras .cam-card-wrap > .cam-stage {
+        order: 1;
+        border-radius: 0;
+        border: none;
+        border-bottom: 1px solid rgba(56, 189, 248, 0.2);
+      }
+      /* Move camera controls OFF top of video on mobile so the feed is 100% clean like Wyze! */
+      #view-cameras .cam-stage:not(.is-fullscreen):not(:fullscreen) {
+        flex-direction: column;
+        aspect-ratio: auto;
+      }
+      #view-cameras .cam-stage:not(.is-fullscreen):not(:fullscreen) .cam-zoom-layer {
+        aspect-ratio: 16 / 9;
+        width: 100%;
+        height: auto;
+      }
+      #view-cameras .cam-stage:not(.is-fullscreen):not(:fullscreen) .cam-controls-overlay {
+        position: static;
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 4px;
+        padding: 8px 10px;
+        background: rgba(2, 6, 23, 0.96);
+        border-top: 1px solid rgba(56, 189, 248, 0.22);
+      }
+      #view-cameras .cam-stage:not(.is-fullscreen):not(:fullscreen) .cam-ctrl-btn,
+      #view-cameras .cam-stage:not(.is-fullscreen):not(:fullscreen) .cam-fs-btn {
+        padding: 7px 4px;
+        font-size: 0.62rem;
+        letter-spacing: 0.03em;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      /* Single-row sleek swipe bar for tactical filters on mobile (never crowded multi-row stack!) */
+      #view-cameras .cam-tag-bar {
+        order: 4;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding: 4px 12px 10px;
+        gap: 6px;
+      }
+      #view-cameras .cam-tag-bar::-webkit-scrollbar { display: none; }
+      #view-cameras .cam-tag-btn {
+        flex: 0 0 auto;
+        padding: 5px 9px;
+        font-size: 0.63rem;
+      }
+      #view-cameras .cam-more-tools {
+        order: 5;
+        border-top: 1px solid rgba(148, 163, 184, 0.14);
+        padding: 8px 12px 10px;
+      }
+      #view-cameras .cam-more-tools > summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 0.74rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--muted);
+        cursor: pointer;
+        list-style: none;
+      }
+      #view-cameras .cam-more-tools[open] > summary {
+        margin-bottom: 10px;
+        color: #7dd3fc;
+      }
+      #view-cameras .cam-more-tools:not([open]) > .cam-more-body {
+        display: none;
+      }
+      #view-cameras .cam-card-wrap > .banner {
+        order: 6;
+        margin: 0 12px 10px !important;
+      }
+      #view-cameras .stats {
+        margin-bottom: 10px;
+      }
+    }
+
     @media (max-width: 680px) {
       .desktop-tabs { display: none; }
       .mobile-nav { display: flex; gap: 6px; }
@@ -1360,10 +1527,10 @@
     </section>
 
     <nav class="desktop-tabs">
-      <button class="tab-btn active" data-tab="kiosk">AI Voice Kiosk</button>
+      <button class="tab-btn active" data-tab="cameras">Cameras (LPR &amp; Face)</button>
+      <button class="tab-btn" data-tab="kiosk">AI Voice Kiosk</button>
       <button class="tab-btn" data-tab="residents">Residents Directory</button>
       <button class="tab-btn" data-tab="faces">Visitors &amp; Face ID</button>
-      <button class="tab-btn" data-tab="cameras">Cameras (LPR &amp; Face)</button>
       <button class="tab-btn" data-tab="alerts">Security Alerts<span id="alertCountBadge" class="tab-alert-count">0</span></button>
       <button class="tab-btn" data-tab="alert">Manual Alert</button>
       <button class="tab-btn" data-tab="logs">Gate Activity Log</button>
@@ -1371,7 +1538,7 @@
     </nav>
 
     <!-- AI VOICE GATE KIOSK VIEW -->
-    <section id="view-kiosk" class="view active">
+    <section id="view-kiosk" class="view">
       <div class="kiosk-panel">
         <div class="ai-orb" id="kioskOrb">READY</div>
         <div class="spectrum-wrap">
@@ -1520,7 +1687,7 @@
     </section>
 
     <!-- GATE CAMERAS VIEW (LPR LICENSE PLATES + FACIAL RECOGNITION) -->
-    <section id="view-cameras" class="view">
+    <section id="view-cameras" class="view active">
       <div class="toolbar" style="justify-content:space-between; align-items:center;">
         <h2 style="font-size:1.05rem; letter-spacing:0.04em; text-transform:uppercase;">Gate Cameras — LPR &amp; Facial AI Command</h2>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -1534,7 +1701,7 @@
       <!-- DUAL LIVE GATE MONITORS -->
       <div class="cam-dual-grid">
         <!-- CAMERA 1: LICENSE PLATE RECOGNITION (LPR) -->
-        <div class="card" style="border-color:rgba(56, 189, 248, 0.45);">
+        <div class="card cam-card-wrap" style="border-color:rgba(56, 189, 248, 0.45);">
           <div class="card-head">
             <div>
               <div class="card-title" style="letter-spacing:0.04em; text-transform:uppercase; font-size:0.95rem;">CAM 01 — TABLILLAS (LPR)</div>
@@ -1586,20 +1753,25 @@
             <button type="button" class="cam-tag-btn" id="lprClearZoneBtn" style="display:none;" onclick="clearCamZone('lpr')">BORRAR ZONA</button>
             <button type="button" class="cam-tag-btn" id="lprUnlockTagBtn" style="display:none;" onclick="unlockCamTag('lpr')">UNLOCK</button>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-primary btn-sm" id="startLprLocalBtn">Start Local/USB Cam</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="stopLprLocalBtn" style="display:none;">Stop Cam</button>
-            <button type="button" class="btn btn-ghost btn-sm" onclick="editPrimaryCamera('lpr')">Configure IP/URL</button>
-          </div>
-          <form id="lprScanForm" style="display:flex; gap:8px; align-items:center;">
-            <input type="text" id="lprPlateInput" placeholder="Capture / test plate (e.g. ABC-123)" style="text-transform:uppercase; font-weight:700; letter-spacing:0.08em;" />
-            <button type="submit" class="btn btn-emerald btn-sm">Scan &amp; Verify</button>
-          </form>
+          <details class="cam-more-tools" open>
+            <summary>Camera Settings &amp; Manual Plate Scan <span>▾</span></summary>
+            <div class="cam-more-body">
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" id="startLprLocalBtn">Start Local/USB Cam</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="stopLprLocalBtn" style="display:none;">Stop Cam</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="editPrimaryCamera('lpr')">Configure IP/URL</button>
+              </div>
+              <form id="lprScanForm" style="display:flex; gap:8px; align-items:center;">
+                <input type="text" id="lprPlateInput" placeholder="Capture / test plate (e.g. ABC-123)" style="text-transform:uppercase; font-weight:700; letter-spacing:0.08em;" />
+                <button type="submit" class="btn btn-emerald btn-sm">Scan &amp; Verify</button>
+              </form>
+            </div>
+          </details>
           <div id="lprScanBanner" class="banner" style="margin-top:0;"></div>
         </div>
 
         <!-- CAMERA 2: FACIAL RECOGNITION -->
-        <div class="card" style="border-color:rgba(16, 185, 129, 0.45);">
+        <div class="card cam-card-wrap" style="border-color:rgba(16, 185, 129, 0.45);">
           <div class="card-head">
             <div>
               <div class="card-title" style="letter-spacing:0.04em; text-transform:uppercase; font-size:0.95rem;">CAM 02 — FACIAL AI</div>
@@ -1651,22 +1823,30 @@
             <button type="button" class="cam-tag-btn" id="faceClearZoneBtn" style="display:none;" onclick="clearCamZone('face')">BORRAR ZONA</button>
             <button type="button" class="cam-tag-btn" id="faceUnlockTagBtn" style="display:none;" onclick="unlockCamTag('face')">UNLOCK</button>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-emerald btn-sm" id="startFaceGateBtn">Start Live Face Monitor</button>
-            <button type="button" class="btn btn-danger btn-sm" id="stopFaceGateBtn" style="display:none;">Stop Face Monitor</button>
-            <button type="button" class="btn btn-ghost btn-sm" onclick="editPrimaryCamera('face')">Configure IP/URL</button>
-          </div>
+          <details class="cam-more-tools" open>
+            <summary>Camera Settings &amp; Live Face Monitor <span>▾</span></summary>
+            <div class="cam-more-body">
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-emerald btn-sm" id="startFaceGateBtn">Start Live Face Monitor</button>
+                <button type="button" class="btn btn-danger btn-sm" id="stopFaceGateBtn" style="display:none;">Stop Face Monitor</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="editPrimaryCamera('face')">Configure IP/URL</button>
+              </div>
+            </div>
+          </details>
           <div id="faceGateBanner" class="banner" style="margin-top:0;"></div>
         </div>
       </div>
 
-      <!-- CUSTOMIZE AI BOUNDING BOXES (MOTION + FACE + PETS & VEHICLES) -->
-      <div class="card" style="margin-bottom:16px; border-color:rgba(56, 189, 248, 0.35);">
-        <div class="card-head" style="flex-wrap:wrap;">
+      <!-- CUSTOMIZE AI BOUNDING BOXES (COLLAPSIBLE ON MOBILE TO KEEP VIEW CLEAN!) -->
+      <details class="card hud-collapse-card" id="hudCustomizeDetails" open style="margin-bottom:16px; border-color:rgba(56, 189, 248, 0.35);">
+        <summary>
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <h3 style="font-size:0.9rem; letter-spacing:0.06em; text-transform:uppercase;">HUD — PERSONALIZAR CUADROS DE DETECCIÓN</h3>
+            <span style="font-size:0.86rem; letter-spacing:0.06em; text-transform:uppercase;">HUD — PERSONALIZAR CUADROS DE DETECCIÓN</span>
             <span class="badge" id="cocoAiStatusBadge">AI INITIALIZING...</span>
           </div>
+          <span style="font-size:0.78rem; color:var(--muted);">▾</span>
+        </summary>
+        <div class="card-head" style="flex-wrap:wrap; margin-bottom:10px;">
           <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; font-size:0.82rem;">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0; text-transform:none;">
               <input type="checkbox" id="hudShowObjects" checked style="width:auto;" /> IA Personas/Carros/Mascotas
@@ -1726,7 +1906,7 @@
             <input type="text" id="hudLabelMotion" value="MOVIMIENTO" placeholder="Etiqueta Movimiento" />
           </div>
         </div>
-      </div>
+      </details>
 
       <!-- CONFIGURED CAMERAS LIST -->
       <div class="card" style="margin-bottom:16px;">
@@ -1884,10 +2064,10 @@
   </main>
 
   <nav class="mobile-nav">
-    <button class="active" data-tab="kiosk">Voice</button>
+    <button class="active" data-tab="cameras">Cameras</button>
+    <button data-tab="kiosk">Voice</button>
     <button data-tab="residents">Residents</button>
     <button data-tab="faces">Visitors</button>
-    <button data-tab="cameras">Cameras</button>
     <button data-tab="alerts">Alerts<span id="mobileAlertCountBadge" class="tab-alert-count">0</span></button>
     <button data-tab="alert">Manual</button>
     <button data-tab="logs">Logs</button>
@@ -2189,18 +2369,23 @@
     </div>
   </div>
 
-  <!-- FULL-SIZE PHOTO VIEWER LIGHTBOX (FULL SCREEN + SAVE + EMAIL / SHARE) -->
+  <!-- FULL-SIZE PHOTO VIEWER LIGHTBOX (FULL SCENE + PICTURE-IN-PICTURE ZOOMED VEHICLE + SAVE + SHARE) -->
   <div class="modal-backdrop" id="photoLightbox" style="z-index:70;">
-    <div class="modal" style="max-width:min(96vw, 1180px); width:96vw; text-align:center;">
+    <div class="modal" style="max-width:min(96vw, 1280px); width:96vw; text-align:center;">
       <div class="modal-header" style="flex-wrap:wrap; gap:8px;">
-        <h2 id="lightboxTitle" style="font-size:1.05rem;">Captured Photo</h2>
+        <h2 id="lightboxTitle" style="font-size:1.02rem;">Captured Photo</h2>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="btn btn-emerald btn-sm" id="saveLightboxPhotoBtn">SAVE PHOTO</button>
-          <button type="button" class="btn btn-primary btn-sm" id="emailLightboxPhotoBtn">EMAIL / SHARE</button>
+          <button type="button" class="btn btn-emerald btn-sm" id="saveLightboxPhotoBtn">SAVE PHOTOS</button>
+          <button type="button" class="btn btn-primary btn-sm" id="swapLightboxPipBtn" style="display:none;">SWAP FULL / ZOOM</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="emailLightboxPhotoBtn">SEND EMAIL</button>
           <button type="button" class="btn btn-ghost btn-sm" id="closeLightboxBtn">CLOSE</button>
         </div>
       </div>
-      <img id="lightboxImg" class="lightbox-img" style="max-height:76vh; width:auto; max-width:100%; margin:0 auto;" alt="Full size photo" />
+      <div class="lightbox-stage">
+        <img id="lightboxImg" class="lightbox-img" style="max-height:76vh; width:auto; max-width:100%; margin:0 auto;" alt="Full size photo" />
+        <img id="lightboxPipImg" class="lightbox-pip" alt="Zoomed vehicle capture" title="Click to swap full scene and zoomed vehicle" />
+        <span id="lightboxPipTag" class="lightbox-pip-tag">ZOOM • TAP TO SWAP</span>
+      </div>
       <div id="lightboxCaption" class="meta-line" style="margin-top:10px; font-size:0.86rem;"></div>
     </div>
   </div>
@@ -3564,14 +3749,31 @@
     });
 
     const photoLightbox = document.getElementById("photoLightbox");
-    let lightboxCurrent = { src: "", title: "Captured Photo", caption: "" };
+    let lightboxCurrent = { src: "", pipSrc: "", title: "Captured Photo", caption: "" };
 
-    window.openPhotoLightbox = function(src, title, caption) {
+    function renderLightboxImages() {
+      const mainImg = document.getElementById("lightboxImg");
+      const pipImg = document.getElementById("lightboxPipImg");
+      const pipTag = document.getElementById("lightboxPipTag");
+      const swapBtn = document.getElementById("swapLightboxPipBtn");
+      const saveBtn = document.getElementById("saveLightboxPhotoBtn");
+      mainImg.src = lightboxCurrent.src || "";
+      const hasPip = Boolean(lightboxCurrent.pipSrc && lightboxCurrent.pipSrc !== lightboxCurrent.src);
+      if (pipImg) {
+        pipImg.src = hasPip ? lightboxCurrent.pipSrc : "";
+        pipImg.style.display = hasPip ? "block" : "none";
+      }
+      if (pipTag) pipTag.style.display = hasPip ? "inline-block" : "none";
+      if (swapBtn) swapBtn.style.display = hasPip ? "inline-flex" : "none";
+      if (saveBtn) saveBtn.textContent = hasPip ? "SAVE BOTH PHOTOS" : "SAVE PHOTO";
+    }
+
+    window.openPhotoLightbox = function(src, title, caption, pipSrc = "") {
       if (!src) return;
-      lightboxCurrent = { src, title: title || "Captured Photo", caption: caption || "" };
-      document.getElementById("lightboxImg").src = src;
+      lightboxCurrent = { src, pipSrc: pipSrc || "", title: title || "Captured Photo", caption: caption || "" };
       document.getElementById("lightboxTitle").textContent = lightboxCurrent.title;
       document.getElementById("lightboxCaption").textContent = lightboxCurrent.caption;
+      renderLightboxImages();
       photoLightbox.classList.add("open");
     };
     function closePhotoLightbox() {
@@ -3587,10 +3789,31 @@
       a.click();
       a.remove();
     };
-    document.getElementById("saveLightboxPhotoBtn").addEventListener("click", () => {
-      window.downloadImageDataUrl(lightboxCurrent.src, lightboxCurrent.title);
+    function swapLightboxPip() {
+      if (!lightboxCurrent.pipSrc) return;
+      const tmp = lightboxCurrent.src;
+      lightboxCurrent.src = lightboxCurrent.pipSrc;
+      lightboxCurrent.pipSrc = tmp;
+      renderLightboxImages();
+    }
+    document.getElementById("swapLightboxPipBtn").addEventListener("click", swapLightboxPip);
+    document.getElementById("lightboxPipImg").addEventListener("click", swapLightboxPip);
+
+    // STRICTLY saves photo(s) locally to computer/phone — NEVER opens Mail!
+    document.getElementById("saveLightboxPhotoBtn").addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      window.downloadImageDataUrl(lightboxCurrent.src, lightboxCurrent.title + "_Full");
+      if (lightboxCurrent.pipSrc && lightboxCurrent.pipSrc !== lightboxCurrent.src) {
+        setTimeout(() => {
+          window.downloadImageDataUrl(lightboxCurrent.pipSrc, lightboxCurrent.title + "_Zoom");
+        }, 300);
+      }
     });
-    document.getElementById("emailLightboxPhotoBtn").addEventListener("click", async () => {
+
+    document.getElementById("emailLightboxPhotoBtn").addEventListener("click", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       if (!lightboxCurrent.src) return;
       try {
         const blob = await (await fetch(lightboxCurrent.src)).blob();
@@ -3605,11 +3828,9 @@
           return;
         }
       } catch (_) {}
-      // Fallback on desktop Chrome: download image + open Email composer pre-filled!
-      window.downloadImageDataUrl(lightboxCurrent.src, lightboxCurrent.title);
       const subj = encodeURIComponent(`Sentinel Nexus Capture — ${lightboxCurrent.title}`);
       const body = encodeURIComponent(
-        `Sentinel Nexus Security Capture\n\n${lightboxCurrent.title}\n${lightboxCurrent.caption}\n\n(The captured JPG photo has been saved to your Downloads folder — attach it to this email.)`
+        `Sentinel Nexus Security Capture\n\n${lightboxCurrent.title}\n${lightboxCurrent.caption}\n\n(Attach the saved JPG photo from your Downloads folder.)`
       );
       window.location.href = `mailto:?subject=${subj}&body=${body}`;
     });
@@ -4476,11 +4697,18 @@
       const z = camZones[role];
       let photoData = "";
       let hiResCropData = "";
+      let fullSceneData = "";
       if (src) {
         try {
           const sw = src.naturalWidth || src.videoWidth || 640;
           const sh = src.naturalHeight || src.videoHeight || 360;
-          // Prefer tight crop around the LARGEST / CLOSEST detected vehicle (+12% padding) so brand emblems & plates are razor sharp!
+          // 1. Capture FULL wide camera scene at that exact moment (960x540)
+          const fc = document.createElement("canvas");
+          fc.width = 960;
+          fc.height = 540;
+          fc.getContext("2d").drawImage(src, 0, 0, sw, sh, 0, 0, 960, 540);
+          fullSceneData = fc.toDataURL("image/jpeg", 0.78);
+          // 2. Capture zoomed-in crop around the LARGEST / CLOSEST detected vehicle (+12% padding)
           const vehCandidates = (latestObjBoxes[role] || []).filter((b) => b.category === "vehicle");
           vehCandidates.sort((a, b) => (b.nw * b.nh) - (a.nw * a.nh));
           const vehBox = vehCandidates[0] || null;
@@ -4531,6 +4759,7 @@
             use_crop: Boolean(hiResCropData),
             photo_data: hiResCropData || photoData,
             thumb_data: photoData,
+            full_photo_data: fullSceneData,
             auto_open: cam ? Boolean(cam.auto_open) : true,
             auto_scan: isAutoScan,
           }),
@@ -4766,16 +4995,26 @@
 
     window.viewPlateLogPhoto = function(logId) {
       const l = plateLogsCache.find((x) => x.id === logId);
-      if (!l || !l.photo_data) return;
+      if (!l || (!l.photo_data && !l.full_photo_data)) return;
       const title = `${l.owner_name || "Vehicle"} (${l.plate_number})`;
       const caption = `Plate: ${l.plate_number} • Status: ${l.match_status.replace(/_/g, " ").toUpperCase()} • ${formatPhotoDateTime(l.created_at)}`;
-      window.openPhotoLightbox(l.photo_data, title, caption);
+      const mainSrc = l.full_photo_data || l.photo_data;
+      const pipSrc = (l.full_photo_data && l.photo_data && l.full_photo_data !== l.photo_data) ? l.photo_data : "";
+      window.openPhotoLightbox(mainSrc, title, caption, pipSrc);
     };
 
     window.savePlateLogPhoto = function(logId) {
       const l = plateLogsCache.find((x) => x.id === logId);
-      if (!l || !l.photo_data) return;
-      window.downloadImageDataUrl(l.photo_data, `Vehicle_${l.plate_number}_${l.owner_name || ""}`);
+      if (!l) return;
+      const base = `Vehicle_${l.plate_number}_${l.owner_name || ""}`;
+      if (l.full_photo_data) {
+        window.downloadImageDataUrl(l.full_photo_data, base + "_Full");
+        if (l.photo_data && l.photo_data !== l.full_photo_data) {
+          setTimeout(() => window.downloadImageDataUrl(l.photo_data, base + "_Zoom"), 300);
+        }
+      } else if (l.photo_data) {
+        window.downloadImageDataUrl(l.photo_data, base);
+      }
     };
 
     function renderPlateLogs(logs) {
@@ -6677,9 +6916,13 @@
       } catch (_) {}
       appUnlocked = true;
       document.getElementById("pinModal").classList.remove("open");
+      if (window.innerWidth < 768) {
+        document.querySelectorAll(".cam-more-tools, #hudCustomizeDetails").forEach((d) => d.removeAttribute("open"));
+      }
       loadVoices();
       loadStatus(false);
       loadResidents();
+      loadCamerasSection();
       loadSecurityAlerts();
       if (currentUser && currentUser.role === "admin") loadUsersSection();
     }

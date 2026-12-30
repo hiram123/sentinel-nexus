@@ -319,6 +319,9 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
                 ("notes", "TEXT NOT NULL DEFAULT ''"),
                 ("visitor_status", "TEXT NOT NULL DEFAULT 'normal'"),
             ),
+            "plate_logs": (
+                ("full_photo_data", "TEXT NOT NULL DEFAULT ''"),
+            ),
         }
         if db.is_pg:
             for tbl, cols in migrations.items():
@@ -1473,6 +1476,7 @@ def create_plate_log(data: dict[str, Any], db_path: Path | None = None) -> dict[
                 "owner_name",
                 "gate_opened",
                 "photo_data",
+                "full_photo_data",
                 "created_at",
             ],
             (
@@ -1482,6 +1486,7 @@ def create_plate_log(data: dict[str, Any], db_path: Path | None = None) -> dict[
                 (data.get("owner_name") or "").strip()[:120],
                 1 if bool(data.get("gate_opened")) else 0,
                 _sanitize_photo_data(data.get("photo_data")),
+                _sanitize_photo_data(data.get("full_photo_data")),
                 now,
             ),
         )
