@@ -557,6 +557,24 @@ class SentinelHandler(BaseHTTPRequestHandler):
             self._send_json({"logs": db.list_visitor_logs(limit=100)})
             return
 
+        if path == "/api/cameras":
+            if not self._require_auth():
+                return
+            self._send_json({"cameras": db.list_cameras()})
+            return
+
+        if path == "/api/plates":
+            if not self._require_auth():
+                return
+            self._send_json({"plates": db.list_plate_records()})
+            return
+
+        if path == "/api/plate-logs":
+            if not self._require_auth():
+                return
+            self._send_json({"plate_logs": db.list_plate_logs(limit=40)})
+            return
+
         if path == "/api/faces":
             if not self._require_auth():
                 return
@@ -991,6 +1009,92 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
 
+        if path == "/api/cameras":
+            if not self._require_auth():
+                return
+            try:
+                cam = db.create_camera(body)
+                self._send_json({"camera": cam}, HTTPStatus.CREATED)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/plates":
+            if not self._require_auth():
+                return
+            try:
+                rec = db.create_plate_record(body)
+                self._send_json({"plate": rec}, HTTPStatus.CREATED)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/cameras/lpr-scan":
+            if not self._require_auth():
+                return
+            raw_plate = str(body.get("plate_number") or "").strip()
+            norm_plate = db.normalize_plate(raw_plate)
+            if len(norm_plate) < 2:
+                self._send_json({"error": "Valid license plate is required."}, HTTPStatus.BAD_REQUEST)
+                return
+            cam_id = body.get("camera_id")
+            cam_id_int = int(cam_id) if cam_id not in (None, "") else None
+            photo_data = db._sanitize_photo_data(body.get("photo_data"))
+            auto_open = bool(body.get("auto_open", True))
+            rec = db.match_plate_number(norm_plate)
+            match_status = "unknown"
+            owner_name = ""
+            gate_opened = False
+            if rec:
+                owner_name = rec.get("owner_name") or ""
+                role = rec.get("role") or "visitor"
+                if role == "resident":
+                    resident = db.get_resident(int(rec["resident_id"])) if rec.get("resident_id") else None
+                    if resident is not None and not int(resident.get("is_active", 1)):
+                        match_status = "inactive_resident"
+                    else:
+                        match_status = "authorized_resident"
+                        if auto_open:
+                            dispatch_gate_open(source=f"lpr:{norm_plate}")
+                            gate_opened = True
+                elif role == "blocked":
+                    match_status = "blocked"
+                elif role == "watchlist":
+                    match_status = "watchlist"
+                else:
+                    match_status = "known_visitor"
+
+            plog = db.create_plate_log(
+                {
+                    "camera_id": cam_id_int,
+                    "plate_number": norm_plate,
+                    "match_status": match_status,
+                    "owner_name": owner_name,
+                    "gate_opened": gate_opened,
+                    "photo_data": photo_data,
+                }
+            )
+            if cam_id_int is not None:
+                db.update_camera(
+                    cam_id_int,
+                    {
+                        "last_capture_at": plog["created_at"],
+                        "last_result": f"{norm_plate} ({match_status})",
+                    },
+                )
+            self._send_json(
+                {
+                    "ok": True,
+                    "plate_number": norm_plate,
+                    "match_status": match_status,
+                    "owner_name": owner_name,
+                    "gate_opened": gate_opened,
+                    "record": rec,
+                    "log": plog,
+                }
+            )
+            return
+
         if path == "/api/faces":
             if not self._require_auth():
                 return
@@ -1108,6 +1212,20 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
+
+        cam_put_match = re.fullmatch(r"/api/cameras/(\d+)", parsed.path)
+        if cam_put_match:
+            try:
+                body = self._read_json_body()
+                updated = db.update_camera(int(cam_put_match.group(1)), body)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if not updated:
+                self._send_json({"error": "Camera not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"camera": updated})
+            return
 
         log_put_match = re.fullmatch(r"/api/logs/(\d+)", parsed.path)
         if log_put_match:
@@ -1254,6 +1372,33 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         parsed = urlparse(self.path)
+        cam_del_match = re.fullmatch(r"/api/cameras/(\d+)", parsed.path)
+        if cam_del_match:
+            deleted = db.delete_camera(int(cam_del_match.group(1)))
+            if not deleted:
+                self._send_json({"error": "Camera not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"deleted": True})
+            return
+
+        plate_del_match = re.fullmatch(r"/api/plates/(\d+)", parsed.path)
+        if plate_del_match:
+            deleted = db.delete_plate_record(int(plate_del_match.group(1)))
+            if not deleted:
+                self._send_json({"error": "Plate record not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"deleted": True})
+            return
+
+        plog_del_match = re.fullmatch(r"/api/plate-logs/(\d+)", parsed.path)
+        if plog_del_match:
+            deleted = db.delete_plate_log(int(plog_del_match.group(1)))
+            if not deleted:
+                self._send_json({"error": "Plate log not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"deleted": True})
+            return
+
         if parsed.path == "/api/logs":
             count = db.clear_visitor_logs()
             self._send_json({"deleted": True, "count": count})

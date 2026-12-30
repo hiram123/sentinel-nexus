@@ -878,6 +878,50 @@
       border-radius: 6px;
     }
     .att-del:hover { background: rgba(239, 68, 68, 0.2); }
+    .cam-dual-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .cam-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #020617;
+      border: 1.5px solid rgba(56, 189, 248, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .cam-stage video,
+    .cam-stage img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: none;
+    }
+    .cam-placeholder {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.84rem;
+      padding: 16px;
+      line-height: 1.5;
+    }
+    .plate-chip {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      padding: 3px 10px;
+      border-radius: 8px;
+      background: #0f172a;
+      border: 1.5px solid #38bdf8;
+      color: #f8fafc;
+      font-size: 0.9rem;
+    }
 
     @media (max-width: 680px) {
       .desktop-tabs { display: none; }
@@ -960,7 +1004,8 @@
         gap: 16px;
       }
       #logsList.log-list,
-      #securityIncidentsList.log-list {
+      #securityIncidentsList.log-list,
+      .cam-dual-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 16px;
@@ -1056,6 +1101,7 @@
       <button class="tab-btn active" data-tab="kiosk">AI Voice Kiosk</button>
       <button class="tab-btn" data-tab="residents">Residents Directory</button>
       <button class="tab-btn" data-tab="faces">Visitors &amp; Face ID</button>
+      <button class="tab-btn" data-tab="cameras">Cameras (LPR &amp; Face)</button>
       <button class="tab-btn" data-tab="alerts">Security Alerts<span id="alertCountBadge" class="tab-alert-count">0</span></button>
       <button class="tab-btn" data-tab="alert">Manual Alert</button>
       <button class="tab-btn" data-tab="logs">Gate Activity Log</button>
@@ -1210,6 +1256,110 @@
       <div id="facesList" class="faces-grid"></div>
     </section>
 
+    <!-- GATE CAMERAS VIEW (LPR LICENSE PLATES + FACIAL RECOGNITION) -->
+    <section id="view-cameras" class="view">
+      <div class="toolbar" style="justify-content:space-between; align-items:center;">
+        <h2 style="font-size:1.08rem;">Gate Entrance Cameras — License Plates (LPR) &amp; Facial Recognition</h2>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-primary btn-sm" id="addCameraBtn">+ Add Camera</button>
+          <button class="btn btn-ghost btn-sm" id="refreshCamerasBtn">Refresh</button>
+        </div>
+      </div>
+
+      <!-- DUAL LIVE GATE MONITORS -->
+      <div class="cam-dual-grid">
+        <!-- CAMERA 1: LICENSE PLATE RECOGNITION (LPR) -->
+        <div class="card" style="border-color:rgba(56, 189, 248, 0.45);">
+          <div class="card-head">
+            <div>
+              <div class="card-title">🚗 Cámara 1 — Tablillas (LPR)</div>
+              <div class="meta-line" id="lprCamSubtitle">Main Entrance Lane • Ready to connect</div>
+            </div>
+            <span class="badge" id="lprCamBadge">LPR READY</span>
+          </div>
+          <div class="cam-stage">
+            <video id="lprLiveVideo" autoplay playsinline muted></video>
+            <img id="lprLiveImg" alt="LPR Camera Stream" />
+            <div class="cam-placeholder" id="lprCamPlaceholder">
+              Conecte una cámara IP (URL HTTP/MJPEG/RTSP) o use una cámara USB/Local para leer tablillas en la entrada.
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="startLprLocalBtn">Start Local/USB Cam</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="stopLprLocalBtn" style="display:none;">Stop Cam</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="editPrimaryCamera('lpr')">Configure IP/URL</button>
+          </div>
+          <form id="lprScanForm" style="display:flex; gap:8px; align-items:center;">
+            <input type="text" id="lprPlateInput" placeholder="Capture / test plate (e.g. ABC-123)" style="text-transform:uppercase; font-weight:700; letter-spacing:0.08em;" />
+            <button type="submit" class="btn btn-emerald btn-sm">Scan &amp; Verify</button>
+          </form>
+          <div id="lprScanBanner" class="banner" style="margin-top:0;"></div>
+        </div>
+
+        <!-- CAMERA 2: FACIAL RECOGNITION -->
+        <div class="card" style="border-color:rgba(16, 185, 129, 0.45);">
+          <div class="card-head">
+            <div>
+              <div class="card-title">🧠 Cámara 2 — Reconocimiento Facial</div>
+              <div class="meta-line" id="faceCamSubtitle">Main Entrance Kiosk • Live Face ID</div>
+            </div>
+            <span class="badge badge-active" id="faceCamBadge">FACE AI</span>
+          </div>
+          <div class="cam-stage">
+            <video id="faceGateVideo" autoplay playsinline muted></video>
+            <img id="faceGateImg" alt="Face Camera Stream" />
+            <div class="cam-placeholder" id="faceCamPlaceholder">
+              Active el monitor en vivo para reconocer rostros de residentes activos (apertura automática) y detectar visitantes en alerta.
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-emerald btn-sm" id="startFaceGateBtn">Start Live Face Monitor</button>
+            <button type="button" class="btn btn-danger btn-sm" id="stopFaceGateBtn" style="display:none;">Stop Face Monitor</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="editPrimaryCamera('face')">Configure IP/URL</button>
+          </div>
+          <div id="faceGateBanner" class="banner" style="margin-top:0;"></div>
+        </div>
+      </div>
+
+      <!-- CONFIGURED CAMERAS LIST -->
+      <div class="card" style="margin-bottom:16px;">
+        <h3 style="font-size:0.96rem; margin-bottom:10px;">Configured Gate Cameras</h3>
+        <div id="camerasList" class="grid"></div>
+      </div>
+
+      <!-- AUTHORIZED PLATES DATABASE + RECENT LPR LOGS -->
+      <div class="cam-dual-grid">
+        <div class="card">
+          <h3 style="font-size:0.96rem; margin-bottom:10px;">Authorized &amp; Flagged License Plates</h3>
+          <form id="addPlateForm" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+            <div class="form-grid">
+              <input type="text" id="newPlateNumber" placeholder="Plate # (e.g. ABC-123) *" required style="text-transform:uppercase; font-weight:700;" />
+              <select id="newPlateRole">
+                <option value="resident">Resident (Auto-Open Gate)</option>
+                <option value="visitor">Known Visitor</option>
+                <option value="watchlist">En Vela / Watchlist</option>
+                <option value="blocked">Blocked / Robo</option>
+              </select>
+            </div>
+            <div class="form-grid">
+              <select id="newPlateResidentSelect"></select>
+              <input type="text" id="newPlateOwner" placeholder="Owner / Driver Name" />
+            </div>
+            <div style="display:flex; gap:8px;">
+              <input type="text" id="newPlateVehicle" placeholder="Vehicle (e.g. White Toyota RAV4)" />
+              <button type="submit" class="btn btn-primary btn-sm">+ Save Plate</button>
+            </div>
+          </form>
+          <div id="platesList" class="log-list"></div>
+        </div>
+
+        <div class="card">
+          <h3 style="font-size:0.96rem; margin-bottom:10px;">Recent License Plate Captures (LPR Log)</h3>
+          <div id="plateLogsList" class="log-list"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- SECURITY ALERTS VIEW (ROBO / SOSPECHOSO / DETENIDO / BUSCADO / EN VELA) -->
     <section id="view-alerts" class="view">
       <div class="toolbar" style="justify-content:space-between; align-items:center;">
@@ -1252,6 +1402,7 @@
     <button class="active" data-tab="kiosk">Voice</button>
     <button data-tab="residents">Residents</button>
     <button data-tab="faces">Visitors</button>
+    <button data-tab="cameras">Cameras</button>
     <button data-tab="alerts">Alerts<span id="mobileAlertCountBadge" class="tab-alert-count">0</span></button>
     <button data-tab="alert">Manual</button>
     <button data-tab="logs">Logs</button>
@@ -1436,6 +1587,72 @@
     </div>
   </div>
 
+  <!-- ADD / EDIT CAMERA MODAL -->
+  <div class="modal-backdrop" id="cameraModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="cameraModalTitle" style="font-size:1.1rem;">Configure Gate Camera</h2>
+        <button class="btn btn-ghost btn-sm" id="closeCameraModalBtn">Close</button>
+      </div>
+      <form id="cameraForm">
+        <input type="hidden" id="camId" />
+        <div class="form-grid">
+          <div class="field">
+            <label for="camName">Camera Name *</label>
+            <input type="text" id="camName" placeholder="e.g. Gate Entrance LPR" required />
+          </div>
+          <div class="field">
+            <label for="camRole">Camera Purpose</label>
+            <select id="camRole">
+              <option value="lpr">License Plate Recognition (Tablillas / LPR)</option>
+              <option value="face">Facial Recognition (Face ID)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="camSourceType">Connection Type</label>
+            <select id="camSourceType">
+              <option value="ip">IP Camera (HTTP / MJPEG / Snapshot / RTSP URL)</option>
+              <option value="browser">Local / USB / Tablet Webcam</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="camLocation">Location</label>
+            <input type="text" id="camLocation" placeholder="Main Entrance Lane" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="camStreamUrl">Camera Stream / Snapshot URL (for IP cameras)</label>
+          <input type="text" id="camStreamUrl" placeholder="e.g. rtsp://user:pass@192.168.1.50:554/stream1 or http://.../mjpeg" />
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="camUser">Username (optional)</label>
+            <input type="text" id="camUser" placeholder="admin" />
+          </div>
+          <div class="field">
+            <label for="camPass">Password (optional)</label>
+            <input type="password" id="camPass" placeholder="••••••••" />
+          </div>
+        </div>
+        <div class="field" style="display:flex; gap:18px; align-items:center;">
+          <label style="display:flex; align-items:center; gap:7px; text-transform:none; cursor:pointer; margin:0;">
+            <input type="checkbox" id="camEnabled" checked style="width:auto;" /> Camera Active
+          </label>
+          <label style="display:flex; align-items:center; gap:7px; text-transform:none; cursor:pointer; margin:0;">
+            <input type="checkbox" id="camAutoOpen" checked style="width:auto;" /> Auto-Open Gate on Authorized Match
+          </label>
+        </div>
+        <div id="camModalBanner" class="banner" style="margin-top:0; margin-bottom:12px;"></div>
+        <div style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn btn-ghost" id="cancelCameraModalBtn">Cancel</button>
+          <button type="submit" class="btn btn-emerald">Save Camera</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- FULL-SIZE PHOTO VIEWER LIGHTBOX -->
   <div class="modal-backdrop" id="photoLightbox" style="z-index:70;">
     <div class="modal" style="max-width:520px; text-align:center;">
@@ -1465,8 +1682,10 @@
       });
       if (tab === "logs") loadLogs();
       if (tab === "faces") loadFaces();
+      if (tab === "cameras") loadCamerasSection();
       if (tab === "alerts") loadSecurityAlerts();
       if (tab !== "faces") stopEnrollCamera();
+      if (tab !== "cameras") { stopLprLocalCam(); stopFaceGateMonitor(); }
     }
 
     document.querySelectorAll("[data-tab]").forEach((btn) => {
@@ -2826,6 +3045,403 @@
       await loadFaces();
       await loadSecurityAlerts(true);
       if (residentsCache.length) renderResidents();
+    };
+
+    // ================= GATE CAMERAS (LPR & FACIAL RECOGNITION) =================
+    let camerasCache = [];
+    let platesCache = [];
+    let lprCamStream = null;
+    let faceGateStream = null;
+    let faceGateTimer = null;
+    let faceGateLastMatchAt = 0;
+
+    function populatePlateResidentSelect() {
+      const sel = document.getElementById("newPlateResidentSelect");
+      if (!sel) return;
+      sel.innerHTML = `<option value="">-- Link Resident (optional) --</option>` + residentsCache.map((r) => {
+        const name = `${r.first_name} ${r.last_name}`.trim();
+        const apt = r.apartment ? ` (Apt ${r.apartment})` : "";
+        return `<option value="${r.id}" data-name="${esc(name)}">${esc(name + apt)}</option>`;
+      }).join("");
+    }
+
+    document.getElementById("newPlateResidentSelect").addEventListener("change", (e) => {
+      const opt = e.target.selectedOptions[0];
+      if (opt && opt.dataset.name && !document.getElementById("newPlateOwner").value.trim()) {
+        document.getElementById("newPlateOwner").value = opt.dataset.name;
+      }
+    });
+
+    async function loadCamerasSection() {
+      populatePlateResidentSelect();
+      try {
+        const [camRes, plateRes, plogRes] = await Promise.all([
+          fetch("/api/cameras"),
+          fetch("/api/plates"),
+          fetch("/api/plate-logs"),
+        ]);
+        if (camRes.ok) {
+          const d = await camRes.json();
+          camerasCache = d.cameras || [];
+          renderCameras();
+        }
+        if (plateRes.ok) {
+          const d = await plateRes.json();
+          platesCache = d.plates || [];
+          renderPlates();
+        }
+        if (plogRes.ok) {
+          const d = await plogRes.json();
+          renderPlateLogs(d.plate_logs || []);
+        }
+      } catch (_) {}
+    }
+
+    function renderCameras() {
+      const lprCam = camerasCache.find((c) => c.role === "lpr");
+      const faceCam = camerasCache.find((c) => c.role === "face");
+      if (lprCam) {
+        document.getElementById("lprCamSubtitle").textContent =
+          `${lprCam.location || "Gate"} • ${lprCam.stream_url ? lprCam.stream_url : (lprCam.source_type === "browser" ? "Local/USB Camera" : "No IP URL set yet")}`;
+        const img = document.getElementById("lprLiveImg");
+        if (lprCam.source_type === "ip" && lprCam.stream_url && /^https?:\/\//i.test(lprCam.stream_url) && !lprCamStream) {
+          img.src = lprCam.stream_url;
+          img.style.display = "block";
+          document.getElementById("lprCamPlaceholder").style.display = "none";
+        }
+      }
+      if (faceCam) {
+        document.getElementById("faceCamSubtitle").textContent =
+          `${faceCam.location || "Gate"} • ${faceCam.stream_url ? faceCam.stream_url : (faceCam.source_type === "browser" ? "Local/USB Camera" : "No IP URL set yet")}`;
+      }
+      const list = document.getElementById("camerasList");
+      if (!camerasCache.length) {
+        list.innerHTML = `<div class="empty" style="grid-column:1/-1;">No cameras configured yet.</div>`;
+        return;
+      }
+      list.innerHTML = camerasCache.map((c) => `
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">${esc(c.name)}</div>
+            <span class="badge ${c.role === "face" ? "badge-active" : ""}">${c.role === "face" ? "FACE ID" : "LPR TABLILLAS"}</span>
+          </div>
+          <div class="meta-line">
+            <div><strong>Location:</strong> ${esc(c.location || "Main Entrance")}</div>
+            <div><strong>Mode:</strong> ${c.source_type === "ip" ? "IP Camera" : "Local / USB Webcam"} • <strong>Auto-Open:</strong> ${c.auto_open ? "ON" : "OFF"}</div>
+            ${c.stream_url ? `<div style="word-break:break-all;"><strong>URL:</strong> <code>${esc(c.stream_url)}</code></div>` : `<div><em>Click Edit to paste your camera's IP / RTSP / HTTP stream URL.</em></div>`}
+            ${c.last_result ? `<div><strong>Last read:</strong> ${esc(c.last_result)} (${esc(formatPhotoDateTime(c.last_capture_at))})</div>` : ""}
+          </div>
+          <div class="card-actions">
+            <button class="btn btn-primary btn-sm" onclick="openCameraModal(${c.id})">Edit / URL</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteCameraItem(${c.id}, '${esc(c.name)}')">Delete</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function renderPlates() {
+      const list = document.getElementById("platesList");
+      if (!platesCache.length) {
+        list.innerHTML = `<div class="empty">No license plates saved yet. Add a resident or visitor plate above.</div>`;
+        return;
+      }
+      list.innerHTML = platesCache.map((p) => {
+        const badgeCls = p.role === "resident" ? "badge-active" : p.role === "blocked" ? "badge-theft" : p.role === "watchlist" ? "badge-watchlist" : "";
+        return `
+          <div class="card" style="padding:12px;">
+            <div class="card-head">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span class="plate-chip">${esc(p.plate_number)}</span>
+                <span class="badge ${badgeCls}">${esc(p.role.toUpperCase())}</span>
+              </div>
+              <button class="btn btn-danger btn-sm" onclick="deletePlateItem(${p.id})">Delete</button>
+            </div>
+            <div class="meta-line">
+              ${p.owner_name ? `<strong>${esc(p.owner_name)}</strong>` : ""}${p.vehicle_desc ? ` • ${esc(p.vehicle_desc)}` : ""}
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    function renderPlateLogs(logs) {
+      const list = document.getElementById("plateLogsList");
+      if (!logs.length) {
+        list.innerHTML = `<div class="empty">No license plate captures logged yet.</div>`;
+        return;
+      }
+      list.innerHTML = logs.map((l) => {
+        const badgeCls = l.match_status === "authorized_resident" ? "badge-active"
+          : (l.match_status === "blocked" || l.match_status === "inactive_resident") ? "badge-theft"
+          : l.match_status === "watchlist" ? "badge-watchlist" : "";
+        return `
+          <div class="card" style="padding:12px;">
+            <div class="card-head">
+              <div style="display:flex; gap:10px; align-items:center;">
+                ${l.photo_data ? `<img class="snap-thumb" style="width:54px; height:40px;" src="${l.photo_data}" alt="${esc(l.plate_number)}" onclick="openPhotoLightbox(this.src, 'Plate ${esc(l.plate_number)}', '${esc(formatPhotoDateTime(l.created_at))}')" />` : ""}
+                <div>
+                  <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <span class="plate-chip">${esc(l.plate_number)}</span>
+                    <span class="badge ${badgeCls}">${esc(l.match_status.replace(/_/g, " ").toUpperCase())}</span>
+                  </div>
+                  <div class="meta-line" style="margin-top:3px;">
+                    ${l.owner_name ? `<strong>${esc(l.owner_name)}</strong> • ` : ""}${esc(formatPhotoDateTime(l.created_at))}${l.gate_opened ? " • 🟢 Gate Opened" : ""}
+                  </div>
+                </div>
+              </div>
+              <button class="btn btn-danger btn-sm" onclick="deletePlateLogItem(${l.id})">×</button>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    function stopLprLocalCam() {
+      if (lprCamStream) {
+        try { lprCamStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        lprCamStream = null;
+      }
+      const vid = document.getElementById("lprLiveVideo");
+      if (vid) { vid.srcObject = null; vid.style.display = "none"; }
+      const stopBtn = document.getElementById("stopLprLocalBtn");
+      if (stopBtn) stopBtn.style.display = "none";
+      const ph = document.getElementById("lprCamPlaceholder");
+      if (ph && document.getElementById("lprLiveImg").style.display !== "block") ph.style.display = "block";
+    }
+
+    document.getElementById("startLprLocalBtn").addEventListener("click", async () => {
+      const banner = document.getElementById("lprScanBanner");
+      try {
+        lprCamStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 640 } }, audio: false });
+        const vid = document.getElementById("lprLiveVideo");
+        document.getElementById("lprLiveImg").style.display = "none";
+        document.getElementById("lprCamPlaceholder").style.display = "none";
+        vid.srcObject = lprCamStream;
+        vid.style.display = "block";
+        await vid.play();
+        document.getElementById("stopLprLocalBtn").style.display = "inline-flex";
+      } catch (err) {
+        banner.className = "banner err show";
+        banner.textContent = err.message || "Could not open camera.";
+      }
+    });
+    document.getElementById("stopLprLocalBtn").addEventListener("click", stopLprLocalCam);
+
+    document.getElementById("lprScanForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const plate = document.getElementById("lprPlateInput").value.trim();
+      const banner = document.getElementById("lprScanBanner");
+      if (!plate) return;
+      let snapData = "";
+      const vid = document.getElementById("lprLiveVideo");
+      if (lprCamStream && vid && vid.readyState >= 2) {
+        const c = document.createElement("canvas");
+        c.width = 320;
+        c.height = 180;
+        c.getContext("2d").drawImage(vid, 0, 0, 320, 180);
+        snapData = c.toDataURL("image/jpeg", 0.75);
+      }
+      const lprCam = camerasCache.find((c) => c.role === "lpr");
+      try {
+        const res = await fetch("/api/cameras/lpr-scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            plate_number: plate,
+            camera_id: lprCam ? lprCam.id : null,
+            photo_data: snapData,
+            auto_open: lprCam ? Boolean(lprCam.auto_open) : true,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "LPR scan failed.");
+        document.getElementById("lprPlateInput").value = "";
+        banner.className = data.gate_opened ? "banner ok show" : (data.match_status === "blocked" || data.match_status === "watchlist" ? "banner err show" : "banner ok show");
+        banner.textContent = data.gate_opened
+          ? `🟢 Plate ${data.plate_number} AUTHORIZED (${data.owner_name || "Resident"}) — Opening Gate!`
+          : `Plate ${data.plate_number}: ${data.match_status.replace(/_/g, " ").toUpperCase()}${data.owner_name ? " (" + data.owner_name + ")" : ""}`;
+        await loadCamerasSection();
+      } catch (err) {
+        banner.className = "banner err show";
+        banner.textContent = err.message || "Scan error.";
+      }
+    });
+
+    function stopFaceGateMonitor() {
+      if (faceGateTimer) { clearInterval(faceGateTimer); faceGateTimer = null; }
+      if (faceGateStream) {
+        try { faceGateStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        faceGateStream = null;
+      }
+      const vid = document.getElementById("faceGateVideo");
+      if (vid) { vid.srcObject = null; vid.style.display = "none"; }
+      const stopBtn = document.getElementById("stopFaceGateBtn");
+      const startBtn = document.getElementById("startFaceGateBtn");
+      if (stopBtn) stopBtn.style.display = "none";
+      if (startBtn) startBtn.style.display = "inline-flex";
+      const ph = document.getElementById("faceCamPlaceholder");
+      if (ph) ph.style.display = "block";
+    }
+
+    document.getElementById("startFaceGateBtn").addEventListener("click", async () => {
+      const banner = document.getElementById("faceGateBanner");
+      banner.className = "banner ok show";
+      banner.textContent = "Starting Facial Recognition camera & AI models...";
+      try {
+        faceGateStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 480 } }, audio: false });
+        const vid = document.getElementById("faceGateVideo");
+        document.getElementById("faceCamPlaceholder").style.display = "none";
+        vid.srcObject = faceGateStream;
+        vid.style.display = "block";
+        await vid.play();
+        document.getElementById("startFaceGateBtn").style.display = "none";
+        document.getElementById("stopFaceGateBtn").style.display = "inline-flex";
+        await ensureAdminFaceModels();
+        banner.textContent = "Live Face Recognition active — scanning for residents & flagged visitors...";
+
+        const snap = document.createElement("canvas");
+        snap.width = 280;
+        snap.height = 210;
+        const sctx = snap.getContext("2d");
+        let scanning = false;
+        faceGateTimer = setInterval(async () => {
+          if (scanning || !faceGateStream || vid.readyState < 2) return;
+          if (Date.now() - faceGateLastMatchAt < 5000) return;
+          scanning = true;
+          try {
+            sctx.drawImage(vid, 0, 0, 280, 210);
+            const det = await window.faceapi
+              .detectSingleFace(snap, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.72 }))
+              .withFaceLandmarks()
+              .withFaceDescriptor();
+            if (isRealHumanFaceAdmin(det, 0.72)) {
+              const faceCam = camerasCache.find((c) => c.role === "face");
+              const photoData = snap.toDataURL("image/jpeg", 0.74);
+              const res = await fetch("/api/kiosk/face-identify", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  descriptor: Array.from(det.descriptor),
+                  photo_data: photoData,
+                  auto_open_resident: faceCam ? Boolean(faceCam.auto_open) : true,
+                }),
+              });
+              const data = await res.json();
+              if (data.gate_opened && data.profile) {
+                faceGateLastMatchAt = Date.now();
+                banner.className = "banner ok show";
+                banner.textContent = `🟢 RESIDENT VERIFIED: ${data.profile.label} (${data.confidence}%) — Gate Opened!`;
+                loadStatus(false);
+              } else if (data.inactive_resident) {
+                faceGateLastMatchAt = Date.now();
+                banner.className = "banner err show";
+                banner.textContent = "⛔ INACTIVE RESIDENT detected — Gate blocked.";
+              } else if (data.matched && data.profile) {
+                faceGateLastMatchAt = Date.now();
+                const st = (data.profile.visitor_status || "normal").toUpperCase();
+                banner.className = st !== "NORMAL" && st !== "RECURRING" ? "banner err show" : "banner ok show";
+                banner.textContent = `Detected Visitor: ${data.profile.label} (${data.confidence}%) • Status: ${st}`;
+              }
+            }
+          } catch (_) {} finally {
+            scanning = false;
+          }
+        }, 1400);
+      } catch (err) {
+        stopFaceGateMonitor();
+        banner.className = "banner err show";
+        banner.textContent = err.message || "Could not start Face Recognition camera.";
+      }
+    });
+    document.getElementById("stopFaceGateBtn").addEventListener("click", stopFaceGateMonitor);
+
+    document.getElementById("addPlateForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await fetch("/api/plates", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            plate_number: document.getElementById("newPlateNumber").value.trim(),
+            role: document.getElementById("newPlateRole").value,
+            resident_id: document.getElementById("newPlateResidentSelect").value || null,
+            owner_name: document.getElementById("newPlateOwner").value.trim(),
+            vehicle_desc: document.getElementById("newPlateVehicle").value.trim(),
+          }),
+        });
+        if (!res.ok) return;
+        document.getElementById("newPlateNumber").value = "";
+        document.getElementById("newPlateOwner").value = "";
+        document.getElementById("newPlateVehicle").value = "";
+        await loadCamerasSection();
+      } catch (_) {}
+    });
+
+    window.deletePlateItem = async function(id) {
+      if (!confirm("Delete this license plate?")) return;
+      await fetch(`/api/plates/${id}`, { method: "DELETE" });
+      await loadCamerasSection();
+    };
+    window.deletePlateLogItem = async function(id) {
+      await fetch(`/api/plate-logs/${id}`, { method: "DELETE" });
+      await loadCamerasSection();
+    };
+
+    const cameraModal = document.getElementById("cameraModal");
+    window.openCameraModal = function(id = null) {
+      const c = id ? camerasCache.find((x) => x.id === id) : null;
+      document.getElementById("cameraModalTitle").textContent = c ? "Edit Gate Camera" : "Add Gate Camera";
+      document.getElementById("camId").value = c ? String(c.id) : "";
+      document.getElementById("camName").value = c ? c.name : "";
+      document.getElementById("camRole").value = c ? c.role : "lpr";
+      document.getElementById("camSourceType").value = c ? c.source_type : "ip";
+      document.getElementById("camLocation").value = c ? (c.location || "") : "Main Entrance Gate";
+      document.getElementById("camStreamUrl").value = c ? (c.stream_url || "") : "";
+      document.getElementById("camUser").value = c ? (c.username || "") : "";
+      document.getElementById("camPass").value = c ? (c.password || "") : "";
+      document.getElementById("camEnabled").checked = c ? Boolean(c.enabled) : true;
+      document.getElementById("camAutoOpen").checked = c ? Boolean(c.auto_open) : true;
+      document.getElementById("camModalBanner").className = "banner";
+      cameraModal.classList.add("open");
+    };
+    window.editPrimaryCamera = function(role) {
+      const c = camerasCache.find((x) => x.role === role);
+      openCameraModal(c ? c.id : null);
+      if (!c) document.getElementById("camRole").value = role;
+    };
+    function closeCameraModal() { cameraModal.classList.remove("open"); }
+    document.getElementById("addCameraBtn").addEventListener("click", () => openCameraModal(null));
+    document.getElementById("closeCameraModalBtn").addEventListener("click", closeCameraModal);
+    document.getElementById("cancelCameraModalBtn").addEventListener("click", closeCameraModal);
+    cameraModal.addEventListener("click", (e) => { if (e.target === cameraModal) closeCameraModal(); });
+    document.getElementById("refreshCamerasBtn").addEventListener("click", loadCamerasSection);
+
+    document.getElementById("cameraForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("camId").value;
+      const payload = {
+        name: document.getElementById("camName").value.trim(),
+        role: document.getElementById("camRole").value,
+        source_type: document.getElementById("camSourceType").value,
+        location: document.getElementById("camLocation").value.trim(),
+        stream_url: document.getElementById("camStreamUrl").value.trim(),
+        username: document.getElementById("camUser").value.trim(),
+        password: document.getElementById("camPass").value,
+        enabled: document.getElementById("camEnabled").checked,
+        auto_open: document.getElementById("camAutoOpen").checked,
+      };
+      const res = await fetch(id ? `/api/cameras/${id}` : "/api/cameras", {
+        method: id ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) return;
+      closeCameraModal();
+      await loadCamerasSection();
+    });
+
+    window.deleteCameraItem = async function(id, name) {
+      if (!confirm(`Delete camera "${name}"?`)) return;
+      await fetch(`/api/cameras/${id}`, { method: "DELETE" });
+      await loadCamerasSection();
     };
 
     document.getElementById("refreshFacesBtn").addEventListener("click", loadFaces);

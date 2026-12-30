@@ -227,6 +227,47 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
                 created_at TEXT NOT NULL
             )
             """,
+            f"""
+            CREATE TABLE IF NOT EXISTS gate_cameras (
+                id {id_col},
+                name TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'lpr',
+                source_type TEXT NOT NULL DEFAULT 'ip',
+                stream_url TEXT NOT NULL DEFAULT '',
+                username TEXT NOT NULL DEFAULT '',
+                password TEXT NOT NULL DEFAULT '',
+                location TEXT NOT NULL DEFAULT 'Main Entrance Gate',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                auto_open INTEGER NOT NULL DEFAULT 1,
+                last_capture_at TEXT NOT NULL DEFAULT '',
+                last_result TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """,
+            f"""
+            CREATE TABLE IF NOT EXISTS plate_records (
+                id {id_col},
+                plate_number TEXT NOT NULL,
+                owner_name TEXT NOT NULL DEFAULT '',
+                resident_id INTEGER REFERENCES residents(id) ON DELETE SET NULL,
+                role TEXT NOT NULL DEFAULT 'resident',
+                vehicle_desc TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """,
+            f"""
+            CREATE TABLE IF NOT EXISTS plate_logs (
+                id {id_col},
+                camera_id INTEGER REFERENCES gate_cameras(id) ON DELETE SET NULL,
+                plate_number TEXT NOT NULL,
+                match_status TEXT NOT NULL DEFAULT 'unknown',
+                owner_name TEXT NOT NULL DEFAULT '',
+                gate_opened INTEGER NOT NULL DEFAULT 0,
+                photo_data TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """,
         ]
         for stmt in statements:
             cur = db.execute(stmt)
@@ -266,6 +307,20 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
                     if col_name not in existing_cols:
                         db.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} {col_def}")
         db.commit()
+
+        cam_count = db.fetchval("SELECT COUNT(*) FROM gate_cameras") or 0
+        if int(cam_count) == 0:
+            now = _utc_now()
+            db.insert_and_fetch(
+                "gate_cameras",
+                ["name", "role", "source_type", "stream_url", "location", "enabled", "auto_open", "created_at"],
+                ("Gate Camera 1 — License Plates (LPR)", "lpr", "ip", "", "Main Entrance Lane", 1, 1, now),
+            )
+            db.insert_and_fetch(
+                "gate_cameras",
+                ["name", "role", "source_type", "stream_url", "location", "enabled", "auto_open", "created_at"],
+                ("Gate Camera 2 — Facial Recognition", "face", "browser", "", "Main Entrance Kiosk", 1, 1, now),
+            )
 
         count = db.fetchval("SELECT COUNT(*) FROM residents") or 0
         if int(count) == 0:
@@ -1174,6 +1229,7 @@ def match_face_descriptor(
             "label": best_profile["label"],
             "role": best_profile["role"],
             "resident_id": best_profile.get("resident_id"),
+            "visitor_status": normalize_visitor_status(best_profile.get("visitor_status", "normal")),
         }
 
     return {
@@ -1185,4 +1241,223 @@ def match_face_descriptor(
         "mismatch_label": mismatch_label,
         "total_profiles": len(profiles),
     }
+
+
+# ===================== GATE CAMERAS & LICENSE PLATE RECOGNITION (LPR) =====================
+
+def normalize_plate(raw: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (raw or "").strip().upper())[:16]
+
+
+def list_cameras(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with get_connection(db_path) as db:
+        return db.fetchall("SELECT * FROM gate_cameras ORDER BY id ASC")
+
+
+def get_camera(camera_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
+    with get_connection(db_path) as db:
+        return db.fetchone("SELECT * FROM gate_cameras WHERE id = ?", (int(camera_id),))
+
+
+def create_camera(data: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    name = (data.get("name") or "").strip()
+    if not name:
+        raise ValueError("Camera name is required.")
+    role = (data.get("role") or "lpr").strip().lower()
+    if role not in {"lpr", "face"}:
+        role = "lpr"
+    source_type = (data.get("source_type") or "ip").strip().lower()
+    if source_type not in {"ip", "browser"}:
+        source_type = "ip"
+    now = _utc_now()
+    with get_connection(db_path) as db:
+        return db.insert_and_fetch(
+            "gate_cameras",
+            [
+                "name",
+                "role",
+                "source_type",
+                "stream_url",
+                "username",
+                "password",
+                "location",
+                "enabled",
+                "auto_open",
+                "created_at",
+            ],
+            (
+                name[:100],
+                role,
+                source_type,
+                (data.get("stream_url") or "").strip()[:500],
+                (data.get("username") or "").strip()[:100],
+                (data.get("password") or "").strip()[:120],
+                (data.get("location") or "Main Entrance Gate").strip()[:120],
+                1 if bool(data.get("enabled", True)) else 0,
+                1 if bool(data.get("auto_open", True)) else 0,
+                now,
+            ),
+        )
+
+
+def update_camera(
+    camera_id: int, data: dict[str, Any], db_path: Path | None = None
+) -> dict[str, Any] | None:
+    existing = get_camera(camera_id, db_path)
+    if not existing:
+        return None
+    name = (data.get("name", existing["name"]) or "").strip() or existing["name"]
+    role = (data.get("role", existing["role"]) or existing["role"]).strip().lower()
+    if role not in {"lpr", "face"}:
+        role = existing["role"]
+    source_type = (data.get("source_type", existing["source_type"]) or existing["source_type"]).strip().lower()
+    if source_type not in {"ip", "browser"}:
+        source_type = existing["source_type"]
+    stream_url = (data.get("stream_url", existing.get("stream_url", "")) or "").strip()[:500]
+    username = (data.get("username", existing.get("username", "")) or "").strip()[:100]
+    password = (data.get("password", existing.get("password", "")) or "").strip()[:120]
+    location = (data.get("location", existing.get("location", "")) or "").strip()[:120]
+    enabled = 1 if bool(data.get("enabled", existing.get("enabled", 1))) else 0
+    auto_open = 1 if bool(data.get("auto_open", existing.get("auto_open", 1))) else 0
+    last_capture_at = str(data.get("last_capture_at", existing.get("last_capture_at", "")) or "")
+    last_result = str(data.get("last_result", existing.get("last_result", "")) or "")[:200]
+    with get_connection(db_path) as db:
+        cur = db.execute(
+            """
+            UPDATE gate_cameras
+               SET name = ?,
+                   role = ?,
+                   source_type = ?,
+                   stream_url = ?,
+                   username = ?,
+                   password = ?,
+                   location = ?,
+                   enabled = ?,
+                   auto_open = ?,
+                   last_capture_at = ?,
+                   last_result = ?
+             WHERE id = ?
+            """,
+            (
+                name[:100],
+                role,
+                source_type,
+                stream_url,
+                username,
+                password,
+                location,
+                enabled,
+                auto_open,
+                last_capture_at,
+                last_result,
+                int(camera_id),
+            ),
+        )
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return db.fetchone("SELECT * FROM gate_cameras WHERE id = ?", (int(camera_id),))
+
+
+def delete_camera(camera_id: int, db_path: Path | None = None) -> bool:
+    with get_connection(db_path) as db:
+        cur = db.execute("DELETE FROM gate_cameras WHERE id = ?", (int(camera_id),))
+        deleted = cur.rowcount > 0
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return deleted
+
+
+def list_plate_records(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with get_connection(db_path) as db:
+        return db.fetchall("SELECT * FROM plate_records ORDER BY id DESC")
+
+
+def create_plate_record(data: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    plate = normalize_plate(data.get("plate_number") or "")
+    if len(plate) < 2:
+        raise ValueError("Valid license plate number is required (e.g. ABC123).")
+    role = (data.get("role") or "resident").strip().lower()
+    if role not in {"resident", "visitor", "watchlist", "blocked"}:
+        role = "resident"
+    rid = data.get("resident_id")
+    clean_rid = int(rid) if rid not in (None, "") else None
+    now = _utc_now()
+    with get_connection(db_path) as db:
+        return db.insert_and_fetch(
+            "plate_records",
+            ["plate_number", "owner_name", "resident_id", "role", "vehicle_desc", "notes", "created_at"],
+            (
+                plate,
+                (data.get("owner_name") or "").strip()[:120],
+                clean_rid,
+                role,
+                (data.get("vehicle_desc") or "").strip()[:120],
+                (data.get("notes") or "").strip()[:500],
+                now,
+            ),
+        )
+
+
+def delete_plate_record(record_id: int, db_path: Path | None = None) -> bool:
+    with get_connection(db_path) as db:
+        cur = db.execute("DELETE FROM plate_records WHERE id = ?", (int(record_id),))
+        deleted = cur.rowcount > 0
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return deleted
+
+
+def match_plate_number(raw_plate: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    norm = normalize_plate(raw_plate)
+    if not norm:
+        return None
+    with get_connection(db_path) as db:
+        return db.fetchone(
+            "SELECT * FROM plate_records WHERE plate_number = ? ORDER BY id DESC LIMIT 1",
+            (norm,),
+        )
+
+
+def create_plate_log(data: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    now = _utc_now()
+    with get_connection(db_path) as db:
+        return db.insert_and_fetch(
+            "plate_logs",
+            [
+                "camera_id",
+                "plate_number",
+                "match_status",
+                "owner_name",
+                "gate_opened",
+                "photo_data",
+                "created_at",
+            ],
+            (
+                data.get("camera_id"),
+                normalize_plate(data.get("plate_number") or "") or (data.get("plate_number") or "").strip()[:16],
+                (data.get("match_status") or "unknown").strip(),
+                (data.get("owner_name") or "").strip()[:120],
+                1 if bool(data.get("gate_opened")) else 0,
+                _sanitize_photo_data(data.get("photo_data")),
+                now,
+            ),
+        )
+
+
+def list_plate_logs(limit: int = 40, db_path: Path | None = None) -> list[dict[str, Any]]:
+    with get_connection(db_path) as db:
+        return db.fetchall("SELECT * FROM plate_logs ORDER BY id DESC LIMIT ?", (int(limit),))
+
+
+def delete_plate_log(log_id: int, db_path: Path | None = None) -> bool:
+    with get_connection(db_path) as db:
+        cur = db.execute("DELETE FROM plate_logs WHERE id = ?", (int(log_id),))
+        deleted = cur.rowcount > 0
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return deleted
 
