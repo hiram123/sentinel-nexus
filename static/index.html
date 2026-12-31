@@ -5251,9 +5251,9 @@
     let trackedVehSlots = { lpr: [], face: [] }; // Tracks all vehicles per camera so parked cars hide their box and never block passing cars!
     const latestObjBoxes = { lpr: [], face: [] };
     const cocoSnapCanvas = document.createElement("canvas");
-    cocoSnapCanvas.width = 640;
-    cocoSnapCanvas.height = 360;
-    const cocoSnapCtx = cocoSnapCanvas.getContext("2d");
+    cocoSnapCanvas.width = 960;
+    cocoSnapCanvas.height = 540;
+    const cocoSnapCtx = cocoSnapCanvas.getContext("2d", { willReadFrequently: true });
 
     async function ensureCocoModel() {
       const badge = document.getElementById("cocoAiStatusBadge");
@@ -5322,34 +5322,54 @@
           const src = getSourceElForCam(role);
           if (!src) continue;
           try {
+            cocoSnapCtx.filter = "none";
             cocoSnapCtx.drawImage(src, 0, 0, cocoSnapCanvas.width, cocoSnapCanvas.height);
+            // Boost dark nighttime frames ONLY on the hidden AI detection canvas so dogs/cats/people are caught at night (never changes live view!)
+            try {
+              const sData = cocoSnapCtx.getImageData(0, 0, 160, 90).data;
+              let lSum = 0, lCnt = 0;
+              for (let i = 0; i < sData.length; i += 32) {
+                lSum += sData[i] * 0.299 + sData[i + 1] * 0.587 + sData[i + 2] * 0.114;
+                lCnt += 1;
+              }
+              if (lCnt && (lSum / lCnt) < 92) {
+                cocoSnapCtx.filter = "brightness(1.25) contrast(1.22)";
+                cocoSnapCtx.drawImage(src, 0, 0, cocoSnapCanvas.width, cocoSnapCanvas.height);
+                cocoSnapCtx.filter = "none";
+              }
+            } catch (_) {}
           } catch (_) {
             continue;
           }
           const minConf = Math.max(0.35, Math.min(0.85, Number(hudCfg.minConf) || 0.55));
-          // Use a slightly lower detection floor (0.38) so fast/distant passing vehicles are not missed
-          const detectFloor = Math.min(minConf, 0.38);
-          const preds = await model.detect(cocoSnapCanvas, 16, detectFloor);
+          const animalFloor = 0.24;
+          const personFloor = Math.min(minConf, 0.35);
+          const vehFloor = Math.min(minConf, 0.38);
+          const preds = await model.detect(cocoSnapCanvas, 20, animalFloor);
           const mapped = (preds || [])
             .filter((p) => {
               const cls = (p.class || "").toLowerCase();
-              const isVeh = ["car", "truck", "bus", "motorcycle"].includes(cls);
-              return (p.score || 0) >= (isVeh ? detectFloor : minConf);
+              const sc = p.score || 0;
+              if (["dog", "cat", "bird", "horse", "sheep", "cow", "bear"].includes(cls)) return sc >= animalFloor;
+              if (cls === "person") return sc >= personFloor;
+              if (["car", "truck", "bus", "motorcycle", "bicycle"].includes(cls)) return sc >= vehFloor;
+              return sc >= minConf;
             })
             .map((p) => mapCocoPrediction(p, cocoSnapCanvas.width, cocoSnapCanvas.height))
             .filter(Boolean)
             .filter((b) => isBoxInsideZone(role, b));
           latestObjBoxes[role] = mapped;
 
-          // Track vehicles on BOTH cameras so stationary parked cars hide their persistent rectangle and never block passing traffic!
+          // Track vehicles on BOTH cameras: remember parked spots for 2 min so far-away flickering parked cars stay hidden, and wake immediately when moving!
           const nowMs = Date.now();
-          const roleSlots = (trackedVehSlots[role] || []).filter((s) => (nowMs - s.lastSeen) < 4000);
+          const roleSlots = (trackedVehSlots[role] || []).filter((s) => (nowMs - s.lastSeen) < (s.isParked ? 120000 : 6000));
           trackedVehSlots[role] = roleSlots;
           const vehs = mapped.filter((m) => m.category === "vehicle");
           let passingCandidate = null;
           for (const v of vehs) {
             const cx = v.nx + v.nw / 2;
             const cy = v.ny + v.nh / 2;
+            const isDistant = v.nw < 0.065;
             let slot = roleSlots.find((s) =>
               Math.abs(cx - s.cx) < 0.065 &&
               Math.abs(cy - s.cy) < 0.065 &&
@@ -5359,7 +5379,8 @@
               const movedFromAnchor = Math.hypot(cx - slot.anchorCx, cy - slot.anchorCy);
               slot.cx = cx; slot.cy = cy; slot.nw = v.nw; slot.nh = v.nh;
               slot.lastSeen = nowMs;
-              if (movedFromAnchor >= 0.04) {
+              const moveThresh = isDistant ? 0.032 : 0.04;
+              if (movedFromAnchor >= moveThresh) {
                 slot.anchorCx = cx;
                 slot.anchorCy = cy;
                 slot.lastMovedAt = nowMs;
@@ -5371,16 +5392,17 @@
                 slot.isParked = true;
               }
             } else {
+              // Distant background/parked cars start hidden until they prove they are moving!
               slot = {
                 cx, cy, nw: v.nw, nh: v.nh,
                 anchorCx: cx, anchorCy: cy,
                 firstSeen: nowMs, lastSeen: nowMs, lastMovedAt: nowMs,
-                isParked: false, analyzed: false, lastAnalyzedAt: 0,
+                isParked: isDistant, analyzed: isDistant, lastAnalyzedAt: 0,
               };
               roleSlots.push(slot);
             }
             v.isParked = Boolean(slot.isParked);
-            if (role === "lpr" && hudCfg.autoVehicleAi && v.nw >= 0.045 && !slot.analyzed) {
+            if (role === "lpr" && hudCfg.autoVehicleAi && v.nw >= 0.045 && !slot.isParked && !slot.analyzed) {
               if (!passingCandidate || slot.firstSeen > passingCandidate.slot.firstSeen) {
                 passingCandidate = { v, slot };
               }
