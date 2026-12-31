@@ -1837,8 +1837,8 @@
         </div>
       </div>
 
-      <!-- CUSTOMIZE AI BOUNDING BOXES (COLLAPSIBLE ON MOBILE TO KEEP VIEW CLEAN!) -->
-      <details class="card hud-collapse-card" id="hudCustomizeDetails" open style="margin-bottom:16px; border-color:rgba(56, 189, 248, 0.35);">
+      <!-- CUSTOMIZE AI BOUNDING BOXES (COLLAPSED BY DEFAULT ON REFRESH) -->
+      <details class="card hud-collapse-card" id="hudCustomizeDetails" style="margin-bottom:16px; border-color:rgba(56, 189, 248, 0.35);">
         <summary>
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <span style="font-size:0.86rem; letter-spacing:0.06em; text-transform:uppercase;">HUD — PERSONALIZAR CUADROS DE DETECCIÓN</span>
@@ -1908,16 +1908,22 @@
         </div>
       </details>
 
-      <!-- ROW 1: CONFIGURED GATE CAMERAS + AUTHORIZED & FLAGGED LICENSE PLATES -->
-      <div class="cam-dual-grid" style="margin-bottom:16px;">
-        <div class="card">
-          <h3 style="font-size:0.96rem; margin-bottom:10px;">Configured Gate Cameras</h3>
-          <div id="camerasList" class="grid"></div>
-        </div>
+      <!-- ROW 1: CONFIGURED GATE CAMERAS + AUTHORIZED & FLAGGED LICENSE PLATES (COLLAPSED BY DEFAULT) -->
+      <div class="cam-dual-grid" style="margin-bottom:16px; align-items:start;">
+        <details class="card hud-collapse-card" id="configuredCamerasDetails">
+          <summary>
+            <span style="font-size:0.96rem; font-weight:700;">Configured Gate Cameras</span>
+            <span style="font-size:0.78rem; color:var(--muted);">▾</span>
+          </summary>
+          <div id="camerasList" class="grid" style="margin-top:10px;"></div>
+        </details>
 
-        <div class="card">
-          <h3 style="font-size:0.96rem; margin-bottom:10px;">Authorized &amp; Flagged License Plates</h3>
-          <form id="addPlateForm" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+        <details class="card hud-collapse-card" id="authorizedPlatesDetails">
+          <summary>
+            <span style="font-size:0.96rem; font-weight:700;">Authorized &amp; Flagged License Plates</span>
+            <span style="font-size:0.78rem; color:var(--muted);">▾</span>
+          </summary>
+          <form id="addPlateForm" style="display:flex; flex-direction:column; gap:8px; margin:10px 0 12px;">
             <div class="form-grid">
               <input type="text" id="newPlateNumber" placeholder="Plate # (e.g. ABC-123) *" required style="text-transform:uppercase; font-weight:700;" />
               <select id="newPlateRole">
@@ -1937,20 +1943,26 @@
             </div>
           </form>
           <div id="platesList" class="log-list" style="max-height:240px; overflow-y:auto;"></div>
-        </div>
+        </details>
       </div>
 
-      <!-- ROW 2: RECENT FACE CAPTURES + RECENT VEHICLE & LICENSE PLATE CAPTURES -->
-      <div class="cam-dual-grid">
-        <div class="card">
-          <h3 style="font-size:0.96rem; margin-bottom:10px;">Recent Face Captures (Rostros Detectados)</h3>
-          <div id="faceCapturesList" class="log-list" style="max-height:540px; overflow-y:auto;"></div>
-        </div>
+      <!-- ROW 2: RECENT FACE CAPTURES + RECENT VEHICLE & LICENSE PLATE CAPTURES (OPEN BY DEFAULT, COLLAPSIBLE) -->
+      <div class="cam-dual-grid" style="align-items:start;">
+        <details class="card hud-collapse-card" id="faceCapturesDetails" open>
+          <summary>
+            <span style="font-size:0.96rem; font-weight:700;">Recent Face Captures (Rostros Detectados)</span>
+            <span style="font-size:0.78rem; color:var(--muted);">▾</span>
+          </summary>
+          <div id="faceCapturesList" class="log-list" style="max-height:540px; overflow-y:auto; margin-top:10px;"></div>
+        </details>
 
-        <div class="card">
-          <h3 style="font-size:0.96rem; margin-bottom:10px;">Recent Vehicle Brand &amp; License Plate Captures (LPR Log)</h3>
-          <div id="plateLogsList" class="log-list" style="max-height:540px; overflow-y:auto;"></div>
-        </div>
+        <details class="card hud-collapse-card" id="plateLogsDetails" open>
+          <summary>
+            <span style="font-size:0.96rem; font-weight:700;">Recent Vehicle Brand &amp; License Plate Captures (LPR Log)</span>
+            <span style="font-size:0.78rem; color:var(--muted);">▾</span>
+          </summary>
+          <div id="plateLogsList" class="log-list" style="max-height:540px; overflow-y:auto; margin-top:10px;"></div>
+        </details>
       </div>
     </section>
 
