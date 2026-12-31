@@ -1672,8 +1672,12 @@ class SentinelHandler(BaseHTTPRequestHandler):
                             age_s = (now_dt - prev_dt).total_seconds()
                         except Exception:
                             age_s = 9999
-                        if age_s <= 300:
-                            same_plate = (norm_plate_val != "SIN-TABLILLA" and prev.get("plate_number") == norm_plate_val)
+                        if age_s <= 45:
+                            same_plate = (
+                                age_s <= 30
+                                and norm_plate_val != "SIN-TABLILLA"
+                                and prev.get("plate_number") == norm_plate_val
+                            )
                             same_car = (
                                 norm_plate_val == "SIN-TABLILLA"
                                 and (prev.get("owner_name") or "").strip().lower() == display_owner[:120].strip().lower()

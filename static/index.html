@@ -4688,7 +4688,10 @@
       window.toggleCamFilter(role, category);
     };
 
-    window.analyzeVehicleBrand = async function(role, isAutoScan = false) {
+    let autoVehicleInFlight = { lpr: false, face: false };
+
+    window.analyzeVehicleBrand = async function(role, isAutoScan = false, targetBox = null) {
+      if (isAutoScan && autoVehicleInFlight[role]) return;
       const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
       const btn = document.getElementById(role === "lpr" ? "lprAiBrandBtn" : "faceAiBrandBtn");
       const assigned = getAssignedCameras();
@@ -4698,6 +4701,7 @@
       let photoData = "";
       let hiResCropData = "";
       let fullSceneData = "";
+      let selectedBox = targetBox || null;
       if (src) {
         try {
           const sw = src.naturalWidth || src.videoWidth || 640;
@@ -4707,17 +4711,19 @@
           fc.width = 960;
           fc.height = 540;
           fc.getContext("2d").drawImage(src, 0, 0, sw, sh, 0, 0, 960, 540);
-          fullSceneData = fc.toDataURL("image/jpeg", 0.78);
-          // 2. Capture zoomed-in crop around the LARGEST / CLOSEST detected vehicle (+12% padding)
-          const vehCandidates = (latestObjBoxes[role] || []).filter((b) => b.category === "vehicle");
-          vehCandidates.sort((a, b) => (b.nw * b.nh) - (a.nw * a.nh));
-          const vehBox = vehCandidates[0] || null;
-          const roi = vehBox
+          fullSceneData = fc.toDataURL("image/jpeg", 0.80);
+          // 2. Capture zoomed-in crop around the target passing vehicle (or largest vehicle on manual scan)
+          if (!selectedBox) {
+            const vehCandidates = (latestObjBoxes[role] || []).filter((b) => b.category === "vehicle");
+            vehCandidates.sort((a, b) => (b.nw * b.nh) - (a.nw * a.nh));
+            selectedBox = vehCandidates[0] || null;
+          }
+          const roi = selectedBox
             ? {
-                nx: Math.max(0, vehBox.nx - 0.08),
-                ny: Math.max(0, vehBox.ny - 0.08),
-                nw: Math.min(1, vehBox.nw + 0.16),
-                nh: Math.min(1, vehBox.nh + 0.16),
+                nx: Math.max(0, selectedBox.nx - 0.08),
+                ny: Math.max(0, selectedBox.ny - 0.08),
+                nw: Math.min(1, selectedBox.nw + 0.16),
+                nh: Math.min(1, selectedBox.nh + 0.16),
               }
             : z;
           const sx = roi ? Math.floor(roi.nx * sw) : 0;
@@ -4745,6 +4751,7 @@
         }
         return;
       }
+      if (isAutoScan) autoVehicleInFlight[role] = true;
       if (btn && !isAutoScan) { btn.disabled = true; btn.textContent = "SCANNING AI..."; }
       if (banner && !isAutoScan) {
         banner.className = "banner ok show";
@@ -4758,7 +4765,7 @@
             camera_id: cam ? cam.id : null,
             use_crop: Boolean(hiResCropData),
             photo_data: hiResCropData || photoData,
-            thumb_data: photoData,
+            thumb_data: fullSceneData || photoData,
             full_photo_data: fullSceneData,
             auto_open: cam ? Boolean(cam.auto_open) : true,
             auto_scan: isAutoScan,
@@ -4774,9 +4781,12 @@
         }
         if (data.deduplicated) return;
         // Anchor the AI brand/plate badge to the EXACT vehicle that was analyzed (never jump to another parked car!)
-        const vehList = (latestObjBoxes[role] || []).filter((b) => b.category === "vehicle");
-        vehList.sort((a, b) => (b.nw * b.nh) - (a.nw * a.nh));
-        const best = vehList[0] || (z || { nx: 0.12, ny: 0.18, nw: 0.76, nh: 0.64 });
+        let best = selectedBox;
+        if (!best) {
+          const vehList = (latestObjBoxes[role] || []).filter((b) => b.category === "vehicle");
+          vehList.sort((a, b) => (b.nw * b.nh) - (a.nw * a.nh));
+          best = vehList[0] || (z || { nx: 0.12, ny: 0.18, nw: 0.76, nh: 0.64 });
+        }
         lockedCamTags[role] = {
           category: "vehicle",
           label: data.summary || data.label || "VEHÍCULO",
@@ -4807,6 +4817,7 @@
           banner.textContent = err.message || "Error analizando vehículo.";
         }
       } finally {
+        if (isAutoScan) autoVehicleInFlight[role] = false;
         if (btn && !isAutoScan) { btn.disabled = false; btn.textContent = "AI MARCA / TABLILLA"; }
       }
     };
@@ -4999,21 +5010,17 @@
       const title = `${l.owner_name || "Vehicle"} (${l.plate_number})`;
       const caption = `Plate: ${l.plate_number} • Status: ${l.match_status.replace(/_/g, " ").toUpperCase()} • ${formatPhotoDateTime(l.created_at)}`;
       const mainSrc = l.full_photo_data || l.photo_data;
-      const pipSrc = (l.full_photo_data && l.photo_data && l.full_photo_data !== l.photo_data) ? l.photo_data : "";
-      window.openPhotoLightbox(mainSrc, title, caption, pipSrc);
+      // Show ONLY the big full-scene picture (no small PiP crop overlay)
+      window.openPhotoLightbox(mainSrc, title, caption, "");
     };
 
     window.savePlateLogPhoto = function(logId) {
       const l = plateLogsCache.find((x) => x.id === logId);
       if (!l) return;
       const base = `Vehicle_${l.plate_number}_${l.owner_name || ""}`;
-      if (l.full_photo_data) {
-        window.downloadImageDataUrl(l.full_photo_data, base + "_Full");
-        if (l.photo_data && l.photo_data !== l.full_photo_data) {
-          setTimeout(() => window.downloadImageDataUrl(l.photo_data, base + "_Zoom"), 300);
-        }
-      } else if (l.photo_data) {
-        window.downloadImageDataUrl(l.photo_data, base);
+      const mainSrc = l.full_photo_data || l.photo_data;
+      if (mainSrc) {
+        window.downloadImageDataUrl(mainSrc, base);
       }
     };
 
@@ -5028,11 +5035,12 @@
         const badgeCls = l.match_status === "authorized_resident" ? "badge-active"
           : (l.match_status === "blocked" || l.match_status === "inactive_resident") ? "badge-theft"
           : l.match_status === "watchlist" ? "badge-watchlist" : "";
+        const previewSrc = l.full_photo_data || l.photo_data || "";
         return `
           <div class="card" style="padding:12px;">
             <div class="card-head" style="gap:8px; flex-wrap:wrap;">
               <div style="display:flex; gap:10px; align-items:center; min-width:0; flex:1;">
-                ${l.photo_data ? `<img class="snap-thumb" style="width:84px; height:54px; cursor:pointer; flex-shrink:0;" src="${l.photo_data}" alt="${esc(l.plate_number)}" title="Click for Full Screen & Save" onclick="viewPlateLogPhoto(${l.id})" />` : ""}
+                ${previewSrc ? `<img class="snap-thumb" style="width:84px; height:54px; cursor:pointer; flex-shrink:0;" src="${previewSrc}" alt="${esc(l.plate_number)}" title="Click for Full Screen & Save" onclick="viewPlateLogPhoto(${l.id})" />` : ""}
                 <div style="min-width:0;">
                   <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                     <span class="plate-chip">${esc(l.plate_number)}</span>
@@ -5044,8 +5052,8 @@
                 </div>
               </div>
               <div style="display:flex; gap:6px; flex-shrink:0;">
-                ${l.photo_data ? `<button class="btn btn-primary btn-sm" onclick="viewPlateLogPhoto(${l.id})" title="View Full Screen">VIEW</button>` : ""}
-                ${l.photo_data ? `<button class="btn btn-emerald btn-sm" onclick="savePlateLogPhoto(${l.id})" title="Save photo to computer">SAVE</button>` : ""}
+                ${previewSrc ? `<button class="btn btn-primary btn-sm" onclick="viewPlateLogPhoto(${l.id})" title="View Full Screen">VIEW</button>` : ""}
+                ${previewSrc ? `<button class="btn btn-emerald btn-sm" onclick="savePlateLogPhoto(${l.id})" title="Save photo to computer">SAVE</button>` : ""}
                 <button class="btn btn-danger btn-sm" onclick="deletePlateLogItem(${l.id})" title="Delete">×</button>
               </div>
             </div>
@@ -5148,7 +5156,7 @@
     let cocoLoading = false;
     let cocoBusy = false;
     let lastAutoVehicleAiAt = 0;
-    let lastAutoVehPos = null; // { cx, cy, nw, nh } — prevents re-scanning stationary parked cars!
+    let trackedVehSlots = []; // Tracks all vehicles in frame so parked cars never block passing cars!
     const latestObjBoxes = { lpr: [], face: [] };
     const cocoSnapCanvas = document.createElement("canvas");
     cocoSnapCanvas.width = 640;
@@ -5227,33 +5235,58 @@
             continue;
           }
           const minConf = Math.max(0.35, Math.min(0.85, Number(hudCfg.minConf) || 0.55));
-          const preds = await model.detect(cocoSnapCanvas, 12, minConf);
+          // Use a slightly lower detection floor (0.38) so fast/distant passing vehicles are not missed
+          const detectFloor = Math.min(minConf, 0.38);
+          const preds = await model.detect(cocoSnapCanvas, 16, detectFloor);
           const mapped = (preds || [])
+            .filter((p) => {
+              const cls = (p.class || "").toLowerCase();
+              const isVeh = ["car", "truck", "bus", "motorcycle"].includes(cls);
+              return (p.score || 0) >= (isVeh ? detectFloor : minConf);
+            })
             .map((p) => mapCocoPrediction(p, cocoSnapCanvas.width, cocoSnapCanvas.height))
             .filter(Boolean)
             .filter((b) => isBoxInsideZone(role, b));
           latestObjBoxes[role] = mapped;
 
-          // Auto-analyze ONLY moving / newly arrived vehicles (ignores stationary parked cars!)
+          // Auto-analyze EVERY new or moving passing vehicle (parked cars are tracked separately and never block street traffic!)
           if (role === "lpr" && hudCfg.autoVehicleAi) {
-            const vehs = mapped.filter((m) => m.category === "vehicle" && m.nw >= 0.08);
-            if (!vehs.length) {
-              lastAutoVehPos = null;
-            } else if (Date.now() - lastAutoVehicleAiAt > 15000) {
-              const v = vehs[0];
+            const nowMs = Date.now();
+            const vehs = mapped.filter((m) => m.category === "vehicle" && m.nw >= 0.045);
+            // Expire vehicles that have left the frame for > 4s
+            trackedVehSlots = trackedVehSlots.filter((s) => (nowMs - s.lastSeen) < 4000);
+            let passingCandidate = null;
+            for (const v of vehs) {
               const cx = v.nx + v.nw / 2;
               const cy = v.ny + v.nh / 2;
-              const isParkedSameSpot = Boolean(
-                lastAutoVehPos &&
-                Math.abs(cx - lastAutoVehPos.cx) < 0.06 &&
-                Math.abs(cy - lastAutoVehPos.cy) < 0.06 &&
-                Math.abs(v.nw - lastAutoVehPos.nw) < 0.07
+              let slot = trackedVehSlots.find((s) =>
+                Math.abs(cx - s.cx) < 0.065 &&
+                Math.abs(cy - s.cy) < 0.065 &&
+                Math.abs(v.nw - s.nw) < 0.08
               );
-              if (!isParkedSameSpot || (Date.now() - lastAutoVehicleAiAt > 300000)) {
-                lastAutoVehPos = { cx, cy, nw: v.nw, nh: v.nh };
-                lastAutoVehicleAiAt = Date.now();
-                window.analyzeVehicleBrand("lpr", true);
+              if (slot) {
+                const moved = Math.hypot(cx - slot.cx, cy - slot.cy);
+                slot.cx = cx; slot.cy = cy; slot.nw = v.nw; slot.nh = v.nh;
+                slot.lastSeen = nowMs;
+                if (moved >= 0.045 && (nowMs - (slot.lastAnalyzedAt || 0)) > 6000) {
+                  slot.analyzed = false; // Vehicle started moving again
+                }
+              } else {
+                slot = { cx, cy, nw: v.nw, nh: v.nh, firstSeen: nowMs, lastSeen: nowMs, analyzed: false, lastAnalyzedAt: 0 };
+                trackedVehSlots.push(slot);
               }
+              if (!slot.analyzed) {
+                // Prefer the newest/moving unanalyzed vehicle over older parked ones
+                if (!passingCandidate || slot.firstSeen > passingCandidate.slot.firstSeen) {
+                  passingCandidate = { v, slot };
+                }
+              }
+            }
+            if (passingCandidate && !autoVehicleInFlight.lpr && (nowMs - lastAutoVehicleAiAt) > 2500) {
+              passingCandidate.slot.analyzed = true;
+              passingCandidate.slot.lastAnalyzedAt = nowMs;
+              lastAutoVehicleAiAt = nowMs;
+              window.analyzeVehicleBrand("lpr", true, passingCandidate.v);
             }
           }
 
@@ -5270,7 +5303,7 @@
       } finally {
         cocoBusy = false;
       }
-    }, 900);
+    }, 450);
 
     const lastAutoPersonFaceAt = { lpr: 0, face: 0 };
 

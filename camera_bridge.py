@@ -15,8 +15,10 @@ changes needed when adding future cameras!
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import json
 import os
+import queue
 import re
 import shutil
 import socket
@@ -54,20 +56,41 @@ def build_cloud_ssl_context() -> ssl.SSLContext:
 class LocalTlsRtspProxy:
     """Terminates Wyze's self-signed TLS (port 322) on localhost so ffmpeg never hits -9807."""
 
-    def __init__(self, target_host: str, target_port: int) -> None:
+    def __init__(self, target_host: str, target_port: int, io_timeout: float = 20.0) -> None:
         self.target_host = target_host
         self.target_port = target_port
+        self.io_timeout = io_timeout
         self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._srv.bind(("127.0.0.1", 0))
         self._srv.listen(8)
         self.local_port = self._srv.getsockname()[1]
         self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._sockets: set[socket.socket] = set()
         self._thread = threading.Thread(target=self._accept_loop, daemon=True)
         self._thread.start()
 
+    def _track_socket(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._sockets.add(sock)
+
+    def _close_socket(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._sockets.discard(sock)
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+        try:
+            sock.close()
+        except Exception:
+            pass
+
     def _pipe(self, src: socket.socket, dst: socket.socket) -> None:
         try:
+            src.settimeout(self.io_timeout)
+            dst.settimeout(self.io_timeout)
             while not self._stop.is_set():
                 data = src.recv(16384)
                 if not data:
@@ -76,29 +99,21 @@ class LocalTlsRtspProxy:
         except Exception:
             pass
         finally:
-            for s in (src, dst):
-                try:
-                    s.shutdown(socket.SHUT_RDWR)
-                except Exception:
-                    pass
-                try:
-                    s.close()
-                except Exception:
-                    pass
+            self._close_socket(src)
+            self._close_socket(dst)
 
     def _handle(self, client: socket.socket) -> None:
+        self._track_socket(client)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         try:
             raw = socket.create_connection((self.target_host, self.target_port), timeout=8)
             tls_sock = ctx.wrap_socket(raw, server_hostname=self.target_host)
+            self._track_socket(tls_sock)
         except Exception as exc:
             print(f"[TLS-PROXY] Connect failed ({self.target_host}:{self.target_port}): {exc}", flush=True)
-            try:
-                client.close()
-            except Exception:
-                pass
+            self._close_socket(client)
             return
         threading.Thread(target=self._pipe, args=(client, tls_sock), daemon=True).start()
         threading.Thread(target=self._pipe, args=(tls_sock, client), daemon=True).start()
@@ -117,6 +132,18 @@ class LocalTlsRtspProxy:
             self._srv.close()
         except Exception:
             pass
+        with self._lock:
+            active = list(self._sockets)
+            self._sockets.clear()
+        for sock in active:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+            try:
+                sock.close()
+            except Exception:
+                pass
 
 
 def normalize_rtsp_url(raw_url: str, user: str = "", password: str = "") -> tuple[str, bool, str, int]:
@@ -188,7 +215,7 @@ def push_audio(base_url: str, camera_id: int, key: str, mp3_bytes: bytes, ctx: s
 
 
 class CameraWorker:
-    """Dedicated background worker pushing live JPEG frames for one camera."""
+    """Dedicated background worker pushing live JPEG frames and audio over a single RTSP connection."""
 
     def __init__(
         self,
@@ -218,68 +245,112 @@ class CameraWorker:
         self.ssl_ctx = ssl_ctx
         self._stop = threading.Event()
         self._proc: subprocess.Popen[bytes] | None = None
-        self._audio_proc: subprocess.Popen[bytes] | None = None
+        self._proxy: LocalTlsRtspProxy | None = None
+        self._frame_lock = threading.Lock()
+        self._latest_frame: bytes | None = None
+        self._frame_event = threading.Event()
+        self._audio_queue: queue.Queue[bytes] = queue.Queue(maxsize=8)
+        self._video_pusher = threading.Thread(target=self._push_video_loop, daemon=True)
+        self._audio_pusher = threading.Thread(target=self._push_audio_loop, daemon=True)
+        self._video_pusher.start()
+        self._audio_pusher.start()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
-        for p in (self._proc, self._audio_proc):
-            if p:
-                try:
-                    p.terminate()
-                except Exception:
-                    pass
-
-    def _run_audio(self, ffmpeg_input_url: str) -> None:
-        audio_cmd = [
-            self.ffmpeg_exe,
-            "-hide_banner",
-            "-loglevel", "error",
-            "-rtsp_transport", "tcp",
-            "-i", ffmpeg_input_url,
-            "-vn",
-            "-acodec", "libmp3lame",
-            "-b:a", "64k",
-            "-ar", "22050",
-            "-ac", "1",
-            "-f", "mp3",
-            "pipe:1",
-        ]
-        while not self._stop.is_set():
-            proc = None
+        self._frame_event.set()
+        proc = self._proc
+        if proc:
             try:
-                proc = subprocess.Popen(audio_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
-                self._audio_proc = proc
-                assert proc.stdout is not None
-                buf = bytearray()
-                pushed = 0
+                proc.terminate()
+            except Exception:
+                pass
+        proxy = self._proxy
+        if proxy:
+            proxy.close()
+
+    def _enqueue_frame(self, frame: bytes) -> None:
+        with self._frame_lock:
+            self._latest_frame = frame
+        self._frame_event.set()
+
+    def _push_video_loop(self) -> None:
+        sent_count = 0
+        while not self._stop.is_set():
+            self._frame_event.wait(timeout=1.0)
+            self._frame_event.clear()
+            with self._frame_lock:
+                frame = self._latest_frame
+                self._latest_frame = None
+            if not frame or self._stop.is_set():
+                continue
+            try:
+                push_frame(self.base_url, self.cam_id, self.key, frame, self.ssl_ctx)
+                sent_count += 1
+                if sent_count == 1 or sent_count % 30 == 0:
+                    print(
+                        f"[LIVE CAM #{self.cam_id} {self.name}] Pushed frame #{sent_count} ({len(frame)} bytes)",
+                        flush=True,
+                    )
+            except Exception as exc:
+                print(f"[CLOUD CAM #{self.cam_id}] Push error: {exc}", flush=True)
+
+    def _push_audio_loop(self) -> None:
+        pushed = 0
+        backoff_until = 0.0
+        while not self._stop.is_set():
+            try:
+                payload = self._audio_queue.get(timeout=1.0)
+            except queue.Empty:
+                continue
+            if self._stop.is_set():
+                break
+            now = time.time()
+            if now < backoff_until:
+                continue
+            try:
+                push_audio(self.base_url, self.cam_id, self.key, payload, self.ssl_ctx)
+                pushed += 1
+                if pushed == 1:
+                    print(f"[AUDIO CAM #{self.cam_id} {self.name}] Live microphone audio streaming!", flush=True)
+            except Exception:
+                # Back off gently without stalling the ffmpeg audio pipe or video feed
+                backoff_until = time.time() + 2.5
+
+    def _drain_audio_pipe(self, audio_r_fd: int) -> None:
+        buf = bytearray()
+        try:
+            with os.fdopen(audio_r_fd, "rb", buffering=0) as af:
                 while not self._stop.is_set():
-                    chunk = proc.stdout.read(4096)
+                    chunk = af.read(4096)
                     if not chunk:
                         break
                     buf.extend(chunk)
-                    if len(buf) >= 4096:
-                        payload = bytes(buf)
-                        buf.clear()
+                    while len(buf) >= 4096:
+                        payload = bytes(buf[:4096])
+                        del buf[:4096]
                         try:
-                            push_audio(self.base_url, self.cam_id, self.key, payload, self.ssl_ctx)
-                            pushed += 1
-                            if pushed == 1:
-                                print(f"[AUDIO CAM #{self.cam_id} {self.name}] Live microphone audio streaming!", flush=True)
+                            if self._audio_queue.full():
+                                try:
+                                    self._audio_queue.get_nowait()
+                                except queue.Empty:
+                                    pass
+                            self._audio_queue.put_nowait(payload)
                         except Exception:
-                            # Cloud may not have /push-audio deployed yet — retry gently without hurting video
-                            time.sleep(2.5)
-            except Exception:
-                pass
-            finally:
-                if proc:
-                    try:
-                        proc.terminate()
-                    except Exception:
-                        pass
-            if not self._stop.is_set():
-                time.sleep(4)
+                            pass
+        except Exception:
+            pass
+
+    @staticmethod
+    def _drain_stderr(stream: Any, tail: deque[str]) -> None:
+        try:
+            for raw_line in iter(stream.readline, b""):
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if line:
+                    tail.append(line)
+        except Exception:
+            pass
 
     def _run(self) -> None:
         try:
@@ -288,10 +359,11 @@ class CameraWorker:
             print(f"[CAM #{self.cam_id} {self.name}] Invalid URL '{self.rtsp_url}': {exc}", flush=True)
             return
 
-        proxy = None
+        proxy: LocalTlsRtspProxy | None = None
         ffmpeg_input_url = norm_url
         if is_tls:
-            proxy = LocalTlsRtspProxy(host, port)
+            proxy = LocalTlsRtspProxy(host, port, io_timeout=20.0)
+            self._proxy = proxy
             rest = norm_url.split("://", 1)[1]
             creds_prefix = ""
             after_creds = rest
@@ -302,33 +374,75 @@ class CameraWorker:
             ffmpeg_input_url = f"rtsp://{creds_prefix}127.0.0.1:{proxy.local_port}{path}"
 
         vf_filter = f"fps={self.fps}" if self.width <= 0 else f"fps={self.fps},scale='min({self.width},iw)':-2"
-        cmd = [
-            self.ffmpeg_exe,
-            "-hide_banner",
-            "-loglevel", "warning",
-            "-rtsp_transport", "tcp",
-            "-i", ffmpeg_input_url,
-            "-vf", vf_filter,
-            "-f", "image2pipe",
-            "-vcodec", "mjpeg",
-            "-q:v", "3",
-            "pipe:1",
-        ]
-
         SOI = b"\xff\xd8"
         EOI = b"\xff\xd9"
-
-        audio_thread = threading.Thread(target=self._run_audio, args=(ffmpeg_input_url,), daemon=True)
-        audio_thread.start()
+        use_audio = True
 
         try:
             while not self._stop.is_set():
-                print(f"[CAM #{self.cam_id} {self.name}] Connecting to {host}:{port} ...", flush=True)
-                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
-                self._proc = proc
-                buf = bytearray()
-                sent_count = 0
+                mode_label = "video+audio" if use_audio else "video-only"
+                print(f"[CAM #{self.cam_id} {self.name}] Connecting to {host}:{port} ({mode_label}) ...", flush=True)
+
+                audio_r_fd: int | None = None
+                audio_w_fd: int | None = None
+                pass_fds: tuple[int, ...] = ()
+                cmd = [
+                    self.ffmpeg_exe,
+                    "-hide_banner",
+                    "-loglevel", "warning",
+                    "-rtsp_transport", "tcp",
+                    "-timeout", "15000000",
+                    "-i", ffmpeg_input_url,
+                    "-map", "0:v:0",
+                    "-vf", vf_filter,
+                    "-f", "image2pipe",
+                    "-vcodec", "mjpeg",
+                    "-q:v", "3",
+                    "pipe:1",
+                ]
+                if use_audio:
+                    audio_r_fd, audio_w_fd = os.pipe()
+                    pass_fds = (audio_w_fd,)
+                    cmd.extend([
+                        "-map", "0:a:0",
+                        "-vn",
+                        "-acodec", "libmp3lame",
+                        "-b:a", "64k",
+                        "-ar", "22050",
+                        "-ac", "1",
+                        "-f", "mp3",
+                        f"pipe:{audio_w_fd}",
+                    ])
+
+                stderr_tail: deque[str] = deque(maxlen=15)
+                frames_seen = 0
+                proc: subprocess.Popen[bytes] | None = None
+                stderr_thread: threading.Thread | None = None
+                audio_thread: threading.Thread | None = None
+
                 try:
+                    proc = subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        pass_fds=pass_fds,
+                        bufsize=0,
+                    )
+                    self._proc = proc
+                    if audio_w_fd is not None:
+                        os.close(audio_w_fd)
+                        audio_w_fd = None
+                    if audio_r_fd is not None:
+                        audio_thread = threading.Thread(target=self._drain_audio_pipe, args=(audio_r_fd,), daemon=True)
+                        audio_thread.start()
+                        audio_r_fd = None
+                    if proc.stderr is not None:
+                        stderr_thread = threading.Thread(
+                            target=self._drain_stderr, args=(proc.stderr, stderr_tail), daemon=True
+                        )
+                        stderr_thread.start()
+
+                    buf = bytearray()
                     assert proc.stdout is not None
                     while not self._stop.is_set():
                         chunk = proc.stdout.read(16384)
@@ -347,34 +461,55 @@ class CameraWorker:
                                 break
                             frame = bytes(buf[: end + 2])
                             del buf[: end + 2]
-                            try:
-                                push_frame(self.base_url, self.cam_id, self.key, frame, self.ssl_ctx)
-                                sent_count += 1
-                                if sent_count == 1 or sent_count % 30 == 0:
-                                    print(
-                                        f"[LIVE CAM #{self.cam_id} {self.name}] Pushed frame #{sent_count} ({len(frame)} bytes)",
-                                        flush=True,
-                                    )
-                            except Exception as exc:
-                                print(f"[CLOUD CAM #{self.cam_id}] Push error: {exc}", flush=True)
+                            frames_seen += 1
+                            self._enqueue_frame(frame)
                 finally:
-                    try:
-                        proc.terminate()
-                    except Exception:
-                        pass
-                    self._proc = None
-                    if proc.stderr:
+                    if audio_w_fd is not None:
                         try:
-                            err_out = proc.stderr.read().decode("utf-8", errors="replace").strip()
-                            if err_out:
-                                print(f"[FFMPEG CAM #{self.cam_id}] {err_out[:300]}", flush=True)
-                        except Exception:
+                            os.close(audio_w_fd)
+                        except OSError:
                             pass
+                    if audio_r_fd is not None:
+                        try:
+                            os.close(audio_r_fd)
+                        except OSError:
+                            pass
+                    if proc is not None:
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=3)
+                        except Exception:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                    self._proc = None
+                    if stderr_thread is not None:
+                        stderr_thread.join(timeout=1.5)
+                    if audio_thread is not None:
+                        audio_thread.join(timeout=1.5)
+                    err_out = " | ".join(stderr_tail)
+                    if err_out:
+                        print(f"[FFMPEG CAM #{self.cam_id}] {err_out[:300]}", flush=True)
+
+                if (
+                    use_audio
+                    and frames_seen == 0
+                    and (
+                        "matches no streams" in err_out
+                        or "does not contain any stream" in err_out
+                    )
+                ):
+                    print(f"[CAM #{self.cam_id} {self.name}] No audio track detected — retrying video-only.", flush=True)
+                    use_audio = False
+                    continue
+
                 if not self._stop.is_set():
                     time.sleep(5)
         finally:
             if proxy:
                 proxy.close()
+                self._proxy = None
 
 
 def fetch_dashboard_cameras(base_url: str, admin_pin: str, ssl_ctx: ssl.SSLContext) -> list[dict[str, Any]]:
@@ -567,7 +702,7 @@ def main() -> None:
     parser.add_argument("--url", default=os.getenv("PUBLIC_BASE_URL", "https://sentinel-nexus-h4lw.onrender.com"), help="Sentinel Nexus cloud URL")
     parser.add_argument("--key", default=os.getenv("GATE_DEVICE_KEY", "sentinel2026"), help="GATE_DEVICE_KEY")
     parser.add_argument("--pin", default=os.getenv("ADMIN_PIN", "1234"), help="Dashboard ADMIN_PIN for auto-sync")
-    parser.add_argument("--fps", type=float, default=1.5, help="Frames per second pushed to dashboard")
+    parser.add_argument("--fps", type=float, default=2.5, help="Frames per second pushed to dashboard")
     parser.add_argument("--width", type=int, default=1920, help="Max frame width in pixels (1920 = Full 1080p HD)")
     args = parser.parse_args()
 
