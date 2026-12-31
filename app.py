@@ -135,13 +135,23 @@ def dispatch_resident_notifications(
     }
 
 
+_DOTENV_LOADED = False
+
+
+def _ensure_dotenv() -> None:
+    global _DOTENV_LOADED
+    if not _DOTENV_LOADED:
+        whatsapp.load_dotenv()
+        _DOTENV_LOADED = True
+
+
 def get_admin_pin() -> str:
-    whatsapp.load_dotenv()
+    _ensure_dotenv()
     return os.getenv("ADMIN_PIN", "").strip()
 
 
 def get_gate_device_key() -> str:
-    whatsapp.load_dotenv()
+    _ensure_dotenv()
     return os.getenv("GATE_DEVICE_KEY", DEFAULT_GATE_DEVICE_KEY).strip() or DEFAULT_GATE_DEVICE_KEY
 
 

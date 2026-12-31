@@ -371,9 +371,9 @@ class CameraWorker:
                     if not chunk:
                         break
                     buf.extend(chunk)
-                    while len(buf) >= 4096:
-                        payload = bytes(buf[:4096])
-                        del buf[:4096]
+                    while len(buf) >= 16384:
+                        payload = bytes(buf[:16384])
+                        del buf[:16384]
                         try:
                             if self._audio_queue.full():
                                 try:
@@ -654,7 +654,7 @@ def run_local_ollama_vision_worker(
                 pdata = json.loads(resp.read().decode("utf-8"))
             job = pdata.get("job")
             if not job:
-                time.sleep(1.0)
+                time.sleep(2.5)
                 continue
             job_id = job["job_id"]
             job_kind = str(job.get("kind") or "vehicle").strip().lower()
@@ -837,8 +837,8 @@ def main() -> None:
     parser.add_argument("--url", default=os.getenv("PUBLIC_BASE_URL", "https://sentinel-nexus-h4lw.onrender.com"), help="Sentinel Nexus cloud URL")
     parser.add_argument("--key", default=os.getenv("GATE_DEVICE_KEY", "sentinel2026"), help="GATE_DEVICE_KEY")
     parser.add_argument("--pin", default=os.getenv("ADMIN_PIN", "1234"), help="Dashboard ADMIN_PIN for auto-sync")
-    parser.add_argument("--fps", type=float, default=4.0, help="Frames per second pushed to dashboard")
-    parser.add_argument("--width", type=int, default=1920, help="Max frame width in pixels (1920 = Full 1080p HD)")
+    parser.add_argument("--fps", type=float, default=2.0, help="Frames per second pushed to dashboard")
+    parser.add_argument("--width", type=int, default=1280, help="Max frame width in pixels (1280 = 720p HD, Render-friendly)")
     args = parser.parse_args()
 
     if args.auto or not args.rtsp:
