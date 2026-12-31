@@ -192,12 +192,15 @@ def analyze_vehicle_image(jpeg_bytes: bytes) -> dict[str, Any]:
         "Focus ONLY on the LARGEST, CLOSEST FOREGROUND vehicle centered in the image (ignore smaller cars parked behind it). "
         "Read the front/rear brand emblem carefully first (e.g. Nissan circle emblem + V-Motion chrome grille = Nissan Kicks, Versa, Sentra, Rogue; "
         "Hyundai slanted H = Elantra/Tucson; Toyota oval = Corolla/Yaris/RAV4). Examine grille, headlights, C-pillar, and ride height (SUV/Crossover vs Sedan). "
+        "CRITICAL LICENSE PLATE RULES: Puerto Rico plates have strictly 6 characters: 3 letters + 3 numbers (max 7 characters). "
+        "ONLY return plate_number if the characters are clearly legible; NEVER write 'Desconocido', NEVER invent numbers like 123456789, and NEVER guess extra digits. "
+        "If blurry, dark, or glare-washed, return empty string \"\". "
         "Reply ONLY with a single JSON object (no markdown) with keys: "
         "make (exact brand like Nissan, Toyota, Honda, Ford, Hyundai, Kia, Mitsubishi, Chevrolet, or Desconocido), "
         "model (exact model like Kicks, Versa, Sentra, Rogue, Corolla, Yaris, RAV4, Civic, Mirage, Elantra, F-150, or Desconocido), "
         "color (in Spanish like Blanco, Negro, Rojo, Gris, Plata, Azul, or Desconocido), "
         "vehicle_type (SUV, Crossover, Sedan, Hatchback, Pickup, Van, Moto, Camion, or Vehiculo), "
-        "plate_number (exact alphanumeric license plate characters if clearly readable, otherwise empty string), "
+        "plate_number (exact 5-7 alphanumeric license plate characters if clearly readable, otherwise empty string \"\"), "
         "detected (boolean true if a vehicle is clearly visible)."
     )
 
@@ -950,6 +953,12 @@ class SentinelHandler(BaseHTTPRequestHandler):
             self._send_json({"plate_logs": db.list_plate_logs(limit=40)})
             return
 
+        if path == "/api/face-captures":
+            if not self._require_auth():
+                return
+            self._send_json({"face_captures": db.list_face_captures(limit=40)})
+            return
+
         if path == "/api/faces":
             if not self._require_auth():
                 return
@@ -1384,6 +1393,52 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     gate_opened = True
                     print(f"[FACE ID] Auto-opened gate for resident '{res_label}' ({res['confidence']}%)")
 
+            capture_id = None
+            if bool(body.get("record_capture", False)) and photo_data:
+                cam_id_raw = body.get("camera_id")
+                cam_id_int = int(cam_id_raw) if cam_id_raw not in (None, "") else None
+                cap_name = "Desconocido"
+                cap_status = "unknown"
+                cap_conf = 0
+                if inactive_resident:
+                    cap_status = "inactive_resident"
+                elif res.get("matched") and prof:
+                    cap_name = str(prof.get("label") or "Desconocido").strip() or "Desconocido"
+                    cap_conf = int(res.get("confidence") or 0)
+                    st_val = str(prof.get("visitor_status") or "normal").strip().lower()
+                    if prof.get("role") == "resident":
+                        cap_status = "resident"
+                    elif st_val in {"suspicious", "theft", "detained", "wanted", "watchlist"}:
+                        cap_status = st_val
+                    else:
+                        cap_status = "known_visitor"
+
+                # Avoid duplicate captures for the same person on the same camera within 25s
+                dup_face = False
+                now_dt = db.datetime.now(db.timezone.utc)
+                for prev in db.list_face_captures(limit=6):
+                    if cam_id_int is not None and prev.get("camera_id") != cam_id_int:
+                        continue
+                    try:
+                        prev_dt = db.datetime.fromisoformat(str(prev.get("created_at") or "").replace("Z", "+00:00"))
+                        age_s = (now_dt - prev_dt).total_seconds()
+                    except Exception:
+                        age_s = 9999
+                    if age_s <= 25 and (prev.get("person_name") or "").strip().lower() == cap_name.lower():
+                        dup_face = True
+                        break
+                if not dup_face:
+                    fcap = db.create_face_capture(
+                        {
+                            "camera_id": cam_id_int,
+                            "person_name": cap_name,
+                            "match_status": cap_status,
+                            "confidence": cap_conf,
+                            "photo_data": photo_data,
+                        }
+                    )
+                    capture_id = fcap["id"]
+
             self._send_json(
                 {
                     "matched": bool(res.get("matched")),
@@ -1393,6 +1448,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     "gate_opened": gate_opened,
                     "inactive_resident": inactive_resident,
                     "log_id": log_id,
+                    "capture_id": capture_id,
                 }
             )
             return
@@ -1623,8 +1679,17 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 self._send_json(ai_res, HTTPStatus.OK)
                 return
 
-            # Always log analyzed vehicles (BOTH zoomed-in vehicle crop AND full wide camera frame!)
-            plate = ai_res.get("plate_number") or ""
+            # Always log analyzed vehicles (with strict PR/US plate validation so hallucinations like DESCONOCIDO/123456789 are dropped!)
+            raw_plate = re.sub(r"[^A-Z0-9]", "", str(ai_res.get("plate_number") or "").upper())
+            if raw_plate in {"DESCONOCIDO", "UNKNOWN", "NONE", "NULL", "NA", "SINTABLILLA", "NOPLATE", "UNREADABLE", "123456", "1234567", "12345678", "123456789", "000000", "ABC123"} or any(w in raw_plate for w in ("DESCONOC", "UNKNOWN", "UNREAD", "TABLILLA")):
+                raw_plate = ""
+            m_pr7 = re.fullmatch(r"([A-Z]{3}[0-9]{3})[0-9I]", raw_plate)
+            if m_pr7:
+                raw_plate = m_pr7.group(1)
+            if len(raw_plate) < 5 or len(raw_plate) > 7 or (raw_plate.isdigit() and len(raw_plate) > 6) or (raw_plate and len(set(raw_plate)) <= 1):
+                raw_plate = ""
+            plate = raw_plate
+            ai_res["plate_number"] = plate
             plate_match = None
             thumb_data = db._sanitize_photo_data(body.get("thumb_data") or body.get("photo_data"))
             full_photo_data = db._sanitize_photo_data(body.get("full_photo_data"))
@@ -2122,6 +2187,15 @@ class SentinelHandler(BaseHTTPRequestHandler):
             deleted = db.delete_plate_record(int(plate_del_match.group(1)))
             if not deleted:
                 self._send_json({"error": "Plate record not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"deleted": True})
+            return
+
+        face_cap_del_match = re.fullmatch(r"/api/face-captures/(\d+)", parsed.path)
+        if face_cap_del_match:
+            deleted = db.delete_face_capture(int(face_cap_del_match.group(1)))
+            if not deleted:
+                self._send_json({"error": "Face capture not found."}, HTTPStatus.NOT_FOUND)
                 return
             self._send_json({"deleted": True})
             return

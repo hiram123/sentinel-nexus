@@ -522,6 +522,32 @@ def fetch_dashboard_cameras(base_url: str, admin_pin: str, ssl_ctx: ssl.SSLConte
         return data.get("cameras") or []
 
 
+def sanitize_plate_number(raw: Any) -> str:
+    """Validate Puerto Rico / US license plates and drop AI hallucinations (e.g. DESCONOCIDO, 123456789)."""
+    cleaned = re.sub(r"[^A-Z0-9]", "", str(raw or "").upper())
+    if not cleaned:
+        return ""
+    bad_words = {
+        "DESCONOCIDO", "UNKNOWN", "NONE", "NULL", "NA", "N/A", "SINTABLILLA",
+        "NOPLATE", "UNREADABLE", "BLURRY", "PLATE", "TABLILLA", "CAR", "VEHICLE",
+        "123456", "1234567", "12345678", "123456789", "000000", "ABCDEF", "ABC123",
+    }
+    if cleaned in bad_words or any(w in cleaned for w in ("DESCONOC", "UNKNOWN", "UNREAD", "TABLILLA")):
+        return ""
+    # Puerto Rico standard plates are 3 letters + 3 digits (e.g. EIR877); trim stray trailing bolt digit like EIR8771 -> EIR877
+    m_pr7 = re.fullmatch(r"([A-Z]{3}[0-9]{3})[0-9I]", cleaned)
+    if m_pr7:
+        return m_pr7.group(1)
+    if len(cleaned) < 5 or len(cleaned) > 7:
+        return ""
+    # Reject pure long digit strings like 1234567 or repeated single characters
+    if cleaned.isdigit() and len(cleaned) > 6:
+        return ""
+    if len(set(cleaned)) <= 1:
+        return ""
+    return cleaned
+
+
 def run_local_ollama_vision_worker(
     base_url: str, key: str, ssl_ctx: ssl.SSLContext, ollama_url: str = "http://127.0.0.1:11434", model: str = "qwen2.5vl:3b"
 ) -> None:
@@ -531,12 +557,16 @@ def run_local_ollama_vision_worker(
         "Focus ONLY on the LARGEST, CLOSEST FOREGROUND vehicle centered in the image (ignore smaller cars parked behind it). "
         "Read the front/rear brand emblem carefully first (e.g. Nissan circle + V-Motion = Kicks/Versa/Sentra; Mazda = Mazda3/CX-5; "
         "Hyundai = Elantra/Ioniq/Tucson; Toyota = Corolla/Yaris/RAV4). "
+        "CRITICAL LICENSE PLATE RULES: Puerto Rico plates have strictly 6 characters: 3 letters + 3 numbers (example format: EIR877 or JTX427, max 7 characters). "
+        "ONLY output plate_number if the actual characters on the plate are clearly sharp and readable. "
+        "NEVER invent example numbers like 123456789, NEVER write 'Desconocido' or 'Unknown' in plate_number, and NEVER add extra digits. "
+        "If the plate is dark, blurry, motion-blurred, or washed out by headlights/IR glare, set plate_number to empty string \"\". "
         "Reply ONLY with a single JSON object (no markdown) with keys: "
         "make (exact brand like Nissan, Mazda, Toyota, Honda, Ford, Hyundai, Kia, Mitsubishi, Chevrolet, or Desconocido), "
         "model (exact model like Kicks, Versa, 3, Corolla, Yaris, RAV4, Civic, Mirage, Elantra, Ioniq 6, F-150, or Desconocido), "
         "color (in Spanish like Blanco, Negro, Rojo, Gris, Plata, Azul, or Desconocido), "
         "vehicle_type (SUV, Crossover, Sedan, Hatchback, Pickup, Van, Moto, Camion, or Vehiculo), "
-        "plate_number (exact alphanumeric license plate characters if clearly readable, otherwise empty string), "
+        "plate_number (exact 5-7 alphanumeric characters ONLY if clearly legible, otherwise empty string \"\"), "
         "detected (boolean true if a vehicle is clearly visible)."
     )
 
@@ -594,7 +624,7 @@ def run_local_ollama_vision_worker(
                 model_name = str(parsed.get("model") or "").strip()
                 color = str(parsed.get("color") or "").strip()
                 vtype = str(parsed.get("vehicle_type") or "Vehículo").strip()
-                plate = re.sub(r"[^A-Z0-9]", "", str(parsed.get("plate_number") or "").upper())[:12]
+                plate = sanitize_plate_number(parsed.get("plate_number"))
                 detected = bool(parsed.get("detected", True))
                 parts_lbl = [p for p in (make, model_name, color) if p and p.lower() not in {"unknown", "desconocido", "none"}]
                 label = " ".join(parts_lbl) if parts_lbl else vtype

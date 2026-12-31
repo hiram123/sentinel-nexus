@@ -272,6 +272,17 @@ def init_db(db_path: Path | None = None, default_phone: str | None = None) -> No
             )
             """,
             f"""
+            CREATE TABLE IF NOT EXISTS face_captures (
+                id {id_col},
+                camera_id INTEGER REFERENCES gate_cameras(id) ON DELETE SET NULL,
+                person_name TEXT NOT NULL DEFAULT 'Desconocido',
+                match_status TEXT NOT NULL DEFAULT 'unknown',
+                confidence INTEGER NOT NULL DEFAULT 0,
+                photo_data TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS staff_users (
                 id {id_col},
                 username TEXT NOT NULL UNIQUE,
@@ -1500,6 +1511,45 @@ def list_plate_logs(limit: int = 40, db_path: Path | None = None) -> list[dict[s
 def delete_plate_log(log_id: int, db_path: Path | None = None) -> bool:
     with get_connection(db_path) as db:
         cur = db.execute("DELETE FROM plate_logs WHERE id = ?", (int(log_id),))
+        deleted = cur.rowcount > 0
+        if db.is_pg:
+            cur.close()
+        db.commit()
+        return deleted
+
+
+def create_face_capture(data: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    now = _utc_now()
+    with get_connection(db_path) as db:
+        return db.insert_and_fetch(
+            "face_captures",
+            [
+                "camera_id",
+                "person_name",
+                "match_status",
+                "confidence",
+                "photo_data",
+                "created_at",
+            ],
+            (
+                data.get("camera_id"),
+                (data.get("person_name") or "Desconocido").strip()[:120] or "Desconocido",
+                (data.get("match_status") or "unknown").strip()[:40] or "unknown",
+                int(data.get("confidence") or 0),
+                _sanitize_photo_data(data.get("photo_data")),
+                now,
+            ),
+        )
+
+
+def list_face_captures(limit: int = 40, db_path: Path | None = None) -> list[dict[str, Any]]:
+    with get_connection(db_path) as db:
+        return db.fetchall("SELECT * FROM face_captures ORDER BY id DESC LIMIT ?", (int(limit),))
+
+
+def delete_face_capture(capture_id: int, db_path: Path | None = None) -> bool:
+    with get_connection(db_path) as db:
+        cur = db.execute("DELETE FROM face_captures WHERE id = ?", (int(capture_id),))
         deleted = cur.rowcount > 0
         if db.is_pg:
             cur.close()

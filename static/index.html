@@ -1945,6 +1945,12 @@
           <div id="plateLogsList" class="log-list"></div>
         </div>
       </div>
+
+      <!-- DEDICATED RECENT FACE CAPTURES BOX (SEPARATE FROM PLATES) -->
+      <div class="card" style="margin-top:16px;">
+        <h3 style="font-size:0.96rem; margin-bottom:10px;">Recent Face Captures (Rostros Detectados)</h3>
+        <div id="faceCapturesList" class="log-list"></div>
+      </div>
     </section>
 
     <!-- SECURITY ALERTS VIEW (ROBO / SOSPECHOSO / DETENIDO / BUSCADO / EN VELA) -->
@@ -4000,7 +4006,8 @@
     // ================= CUSTOM DRAWABLE DETECTION ZONES & FLAG-AND-FOLLOW TARGET TRACKING =================
     let drawZoneModeRole = null; // "lpr" | "face" | null
     let drawModeKind = "zone";   // "zone" | "target"
-    let zoneDraft = null;        // { role, kind, x0, y0, x1, y1 }
+    let zoneDraft = null;        // { role, kind, points }
+    let suppressStageFsUntil = 0; // Prevents mouseup/touchend after drawing a zone from triggering fullscreen!
     let camZones = (() => {
       try { return JSON.parse(localStorage.getItem("sentinel_cam_zones") || "{}") || {}; }
       catch (_) { return {}; }
@@ -4159,6 +4166,7 @@
           if (p.ny > maxY) maxY = p.ny;
         }
         const nx = minX, ny = minY, nw = maxX - minX, nh = maxY - minY;
+        suppressStageFsUntil = Date.now() + 750;
         if (nw < 0.03 || nh < 0.03) return;
         drawZoneModeRole = null;
         if (kind === "target") {
@@ -4228,7 +4236,10 @@
       });
 
       stage.addEventListener("click", (e) => {
-        if (drawZoneModeRole === role) return;
+        if (drawZoneModeRole === role || Date.now() < suppressStageFsUntil) {
+          moved = false;
+          return;
+        }
         if (e.target.closest(".cam-controls-overlay") || e.target.closest(".cam-box-popover") || e.target.closest(".cam-fs-quicktags")) return;
         const pop = document.getElementById(role === "lpr" ? "lprBoxPopover" : "faceBoxPopover");
         if (pop && pop.classList.contains("open")) {
@@ -4243,16 +4254,14 @@
           const hit = hitTestCamBox(role, nx, ny);
           if (hit) {
             openCamBoxPopover(role, hit, e.clientX - rect.left, e.clientY - rect.top);
-            moved = false;
-            return;
           }
-          if (st.scale <= 1.01) toggleCameraFullscreen(stageId);
         }
         moved = false;
       });
       stage.addEventListener("dblclick", (e) => {
-        if (drawZoneModeRole === role) return;
-        if (e.target.closest(".cam-controls-overlay")) return;
+        if (drawZoneModeRole === role || Date.now() < suppressStageFsUntil) return;
+        if (e.target.closest(".cam-controls-overlay") || e.target.closest(".cam-box-popover") || e.target.closest(".cam-fs-quicktags")) return;
+        e.preventDefault();
         if (st.scale > 1.05) resetCamZoom(stageId);
         else toggleCameraFullscreen(stageId);
       });
@@ -4739,8 +4748,25 @@
             const hc = document.createElement("canvas");
             hc.width = Math.min(1280, Math.max(640, cw));
             hc.height = Math.max(280, Math.round((ch / Math.max(1, cw)) * hc.width));
-            hc.getContext("2d").drawImage(src, sx, sy, cw, ch, 0, 0, hc.width, hc.height);
-            hiResCropData = hc.toDataURL("image/jpeg", 0.90);
+            const hctx = hc.getContext("2d");
+            hctx.drawImage(src, sx, sy, cw, ch, 0, 0, hc.width, hc.height);
+            // Nighttime AI-only readability boost (never alters live video or saved big preview!)
+            try {
+              const sample = hctx.getImageData(0, 0, Math.min(120, hc.width), Math.min(80, hc.height)).data;
+              let lumaSum = 0, lumaN = 0;
+              for (let i = 0; i < sample.length; i += 16) {
+                lumaSum += sample[i] * 0.299 + sample[i + 1] * 0.587 + sample[i + 2] * 0.114;
+                lumaN += 1;
+              }
+              const avgLuma = lumaN ? (lumaSum / lumaN) : 128;
+              if (avgLuma < 92) {
+                hctx.save();
+                hctx.filter = "contrast(1.38) brightness(1.18) saturate(0.85)";
+                hctx.drawImage(src, sx, sy, cw, ch, 0, 0, hc.width, hc.height);
+                hctx.restore();
+              }
+            } catch (_) {}
+            hiResCropData = hc.toDataURL("image/jpeg", 0.92);
           }
         } catch (_) {}
       }
@@ -4795,7 +4821,7 @@
           nw: best.nw,
           nh: best.nh,
           lockedAt: Date.now(),
-          expiresAt: Date.now() + 12000, // Auto-clear AI vehicle badge after 12s so it never sticks onto other cars
+          expiresAt: Date.now() + (isAutoScan ? 5000 : 12000), // Auto-clear AI vehicle badge quickly so parked cars stay clean
         };
         const unlockBtn = document.getElementById(role === "lpr" ? "lprUnlockTagBtn" : "faceUnlockTagBtn");
         if (unlockBtn) unlockBtn.style.display = "inline-flex";
@@ -4887,10 +4913,11 @@
     async function loadCamerasSection() {
       populatePlateResidentSelect();
       try {
-        const [camRes, plateRes, plogRes] = await Promise.all([
+        const [camRes, plateRes, plogRes, fcapRes] = await Promise.all([
           fetch("/api/cameras"),
           fetch("/api/plates"),
           fetch("/api/plate-logs"),
+          fetch("/api/face-captures"),
         ]);
         if (camRes.ok) {
           const d = await camRes.json();
@@ -4905,6 +4932,10 @@
         if (plogRes.ok) {
           const d = await plogRes.json();
           renderPlateLogs(d.plate_logs || []);
+        }
+        if (fcapRes.ok) {
+          const d = await fcapRes.json();
+          renderFaceCaptures(d.face_captures || []);
         }
       } catch (_) {}
     }
@@ -5003,6 +5034,67 @@
     }
 
     let plateLogsCache = [];
+    let faceCapturesCache = [];
+
+    window.viewFaceCapturePhoto = function(capId) {
+      const c = faceCapturesCache.find((x) => x.id === capId);
+      if (!c || !c.photo_data) return;
+      const title = c.person_name || "Desconocido";
+      const confStr = c.confidence ? ` • ${c.confidence}%` : "";
+      const caption = `Status: ${(c.match_status || "unknown").replace(/_/g, " ").toUpperCase()}${confStr} • ${formatPhotoDateTime(c.created_at)}`;
+      window.openPhotoLightbox(c.photo_data, title, caption, "");
+    };
+
+    window.saveFaceCapturePhoto = function(capId) {
+      const c = faceCapturesCache.find((x) => x.id === capId);
+      if (!c || !c.photo_data) return;
+      window.downloadImageDataUrl(c.photo_data, `Face_${c.person_name || "Desconocido"}`);
+    };
+
+    window.deleteFaceCaptureItem = async function(capId) {
+      try {
+        const res = await fetch(`/api/face-captures/${capId}`, { method: "DELETE" });
+        if (res.ok) loadCamerasSection();
+      } catch (_) {}
+    };
+
+    function renderFaceCaptures(captures) {
+      faceCapturesCache = captures || [];
+      const list = document.getElementById("faceCapturesList");
+      if (!list) return;
+      if (!captures.length) {
+        list.innerHTML = `<div class="empty">No faces captured yet. Passing people will be saved here automatically.</div>`;
+        return;
+      }
+      list.innerHTML = captures.map((c) => {
+        const st = (c.match_status || "unknown").toLowerCase();
+        const badgeCls = st === "resident" ? "badge-active"
+          : ["suspicious", "theft", "detained", "wanted", "inactive_resident"].includes(st) ? "badge-theft"
+          : st === "watchlist" ? "badge-watchlist" : "";
+        return `
+          <div class="card" style="padding:12px;">
+            <div class="card-head" style="gap:8px; flex-wrap:wrap;">
+              <div style="display:flex; gap:10px; align-items:center; min-width:0; flex:1;">
+                ${c.photo_data ? `<img class="snap-thumb" style="width:84px; height:54px; cursor:pointer; flex-shrink:0;" src="${c.photo_data}" alt="${esc(c.person_name)}" title="Click for Full Screen & Save" onclick="viewFaceCapturePhoto(${c.id})" />` : ""}
+                <div style="min-width:0;">
+                  <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <strong>${esc(c.person_name || "Desconocido")}</strong>
+                    <span class="badge ${badgeCls}">${esc(st.replace(/_/g, " ").toUpperCase())}${c.confidence ? ` ${c.confidence}%` : ""}</span>
+                  </div>
+                  <div class="meta-line" style="margin-top:3px;">
+                    ${esc(formatPhotoDateTime(c.created_at))}
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex; gap:6px; flex-shrink:0;">
+                ${c.photo_data ? `<button class="btn btn-primary btn-sm" onclick="viewFaceCapturePhoto(${c.id})" title="View Full Screen">VIEW</button>` : ""}
+                ${c.photo_data ? `<button class="btn btn-emerald btn-sm" onclick="saveFaceCapturePhoto(${c.id})" title="Save photo">SAVE</button>` : ""}
+                <button class="btn btn-danger btn-sm" onclick="deleteFaceCaptureItem(${c.id})" title="Delete">×</button>
+              </div>
+            </div>
+          </div>`;
+      }).join("");
+    }
 
     window.viewPlateLogPhoto = function(logId) {
       const l = plateLogsCache.find((x) => x.id === logId);
@@ -5156,7 +5248,7 @@
     let cocoLoading = false;
     let cocoBusy = false;
     let lastAutoVehicleAiAt = 0;
-    let trackedVehSlots = []; // Tracks all vehicles in frame so parked cars never block passing cars!
+    let trackedVehSlots = { lpr: [], face: [] }; // Tracks all vehicles per camera so parked cars hide their box and never block passing cars!
     const latestObjBoxes = { lpr: [], face: [] };
     const cocoSnapCanvas = document.createElement("canvas");
     cocoSnapCanvas.width = 640;
@@ -5249,45 +5341,56 @@
             .filter((b) => isBoxInsideZone(role, b));
           latestObjBoxes[role] = mapped;
 
-          // Auto-analyze EVERY new or moving passing vehicle (parked cars are tracked separately and never block street traffic!)
-          if (role === "lpr" && hudCfg.autoVehicleAi) {
-            const nowMs = Date.now();
-            const vehs = mapped.filter((m) => m.category === "vehicle" && m.nw >= 0.045);
-            // Expire vehicles that have left the frame for > 4s
-            trackedVehSlots = trackedVehSlots.filter((s) => (nowMs - s.lastSeen) < 4000);
-            let passingCandidate = null;
-            for (const v of vehs) {
-              const cx = v.nx + v.nw / 2;
-              const cy = v.ny + v.nh / 2;
-              let slot = trackedVehSlots.find((s) =>
-                Math.abs(cx - s.cx) < 0.065 &&
-                Math.abs(cy - s.cy) < 0.065 &&
-                Math.abs(v.nw - s.nw) < 0.08
-              );
-              if (slot) {
-                const moved = Math.hypot(cx - slot.cx, cy - slot.cy);
-                slot.cx = cx; slot.cy = cy; slot.nw = v.nw; slot.nh = v.nh;
-                slot.lastSeen = nowMs;
-                if (moved >= 0.045 && (nowMs - (slot.lastAnalyzedAt || 0)) > 6000) {
+          // Track vehicles on BOTH cameras so stationary parked cars hide their persistent rectangle and never block passing traffic!
+          const nowMs = Date.now();
+          const roleSlots = (trackedVehSlots[role] || []).filter((s) => (nowMs - s.lastSeen) < 4000);
+          trackedVehSlots[role] = roleSlots;
+          const vehs = mapped.filter((m) => m.category === "vehicle");
+          let passingCandidate = null;
+          for (const v of vehs) {
+            const cx = v.nx + v.nw / 2;
+            const cy = v.ny + v.nh / 2;
+            let slot = roleSlots.find((s) =>
+              Math.abs(cx - s.cx) < 0.065 &&
+              Math.abs(cy - s.cy) < 0.065 &&
+              Math.abs(v.nw - s.nw) < 0.08
+            );
+            if (slot) {
+              const movedFromAnchor = Math.hypot(cx - slot.anchorCx, cy - slot.anchorCy);
+              slot.cx = cx; slot.cy = cy; slot.nw = v.nw; slot.nh = v.nh;
+              slot.lastSeen = nowMs;
+              if (movedFromAnchor >= 0.04) {
+                slot.anchorCx = cx;
+                slot.anchorCy = cy;
+                slot.lastMovedAt = nowMs;
+                slot.isParked = false;
+                if ((nowMs - (slot.lastAnalyzedAt || 0)) > 6000) {
                   slot.analyzed = false; // Vehicle started moving again
                 }
-              } else {
-                slot = { cx, cy, nw: v.nw, nh: v.nh, firstSeen: nowMs, lastSeen: nowMs, analyzed: false, lastAnalyzedAt: 0 };
-                trackedVehSlots.push(slot);
+              } else if ((nowMs - slot.lastMovedAt) >= 4000) {
+                slot.isParked = true;
               }
-              if (!slot.analyzed) {
-                // Prefer the newest/moving unanalyzed vehicle over older parked ones
-                if (!passingCandidate || slot.firstSeen > passingCandidate.slot.firstSeen) {
-                  passingCandidate = { v, slot };
-                }
+            } else {
+              slot = {
+                cx, cy, nw: v.nw, nh: v.nh,
+                anchorCx: cx, anchorCy: cy,
+                firstSeen: nowMs, lastSeen: nowMs, lastMovedAt: nowMs,
+                isParked: false, analyzed: false, lastAnalyzedAt: 0,
+              };
+              roleSlots.push(slot);
+            }
+            v.isParked = Boolean(slot.isParked);
+            if (role === "lpr" && hudCfg.autoVehicleAi && v.nw >= 0.045 && !slot.analyzed) {
+              if (!passingCandidate || slot.firstSeen > passingCandidate.slot.firstSeen) {
+                passingCandidate = { v, slot };
               }
             }
-            if (passingCandidate && !autoVehicleInFlight.lpr && (nowMs - lastAutoVehicleAiAt) > 2500) {
-              passingCandidate.slot.analyzed = true;
-              passingCandidate.slot.lastAnalyzedAt = nowMs;
-              lastAutoVehicleAiAt = nowMs;
-              window.analyzeVehicleBrand("lpr", true, passingCandidate.v);
-            }
+          }
+          if (role === "lpr" && hudCfg.autoVehicleAi && passingCandidate && !autoVehicleInFlight.lpr && (nowMs - lastAutoVehicleAiAt) > 2500) {
+            passingCandidate.slot.analyzed = true;
+            passingCandidate.slot.lastAnalyzedAt = nowMs;
+            lastAutoVehicleAiAt = nowMs;
+            window.analyzeVehicleBrand("lpr", true, passingCandidate.v);
           }
 
           // When a person is spotted on EITHER camera, zoom-crop their upper body from full 1080p HD to check Face ID!
@@ -5318,8 +5421,8 @@
         const sy = Math.max(0, Math.floor((pBox.ny - 0.03) * sh));
         const cw = Math.min(sw - sx, Math.max(96, Math.floor((pBox.nw + 0.06) * sw)));
         const ch = Math.min(sh - sy, Math.max(96, Math.floor((pBox.nh * 0.68 + 0.06) * sh)));
-        crop.width = 320;
-        crop.height = Math.max(160, Math.round((ch / Math.max(1, cw)) * 320));
+        crop.width = 480;
+        crop.height = Math.max(240, Math.round((ch / Math.max(1, cw)) * 480));
         crop.getContext("2d").drawImage(src, sx, sy, cw, ch, 0, 0, crop.width, crop.height);
 
         const det = await window.faceapi
@@ -5328,19 +5431,22 @@
           .withFaceDescriptor();
         if (!det || !det.descriptor) return;
 
-        const photoData = crop.toDataURL("image/jpeg", 0.8);
+        const photoData = crop.toDataURL("image/jpeg", 0.85);
         const assigned = getAssignedCameras();
         const cam = role === "lpr" ? assigned.lprCam : assigned.faceCam;
         const res = await fetch("/api/kiosk/face-identify", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            camera_id: cam ? cam.id : null,
             descriptor: Array.from(det.descriptor),
             photo_data: photoData,
+            record_capture: true,
             auto_open_resident: role === "face" && (cam ? Boolean(cam.auto_open) : true),
           }),
         });
         const data = await res.json();
+        if (data.capture_id) loadCamerasSection();
         const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
         let cat = "common";
         let labelTxt = "ROSTRO DETECTADO";
@@ -5589,23 +5695,46 @@
         ? (latestFaceBoxes = latestFaceBoxes.filter((fb) => now - fb.ts < 3500)).filter((fb) => !fb.role || fb.role === role || (includeFaces && !fb.role))
         : [];
 
-      // If user locked a tag (or AI labeled a vehicle), track ONLY within tight radius so it never jumps to another parked car!
+      // If user locked a tag (or custom FLAG & FOLLOW circle), ONLY follow an overlapping non-parked moving target (never snap to nearby parked cars/boxes!)
       let lock = lockedCamTags[role];
       if (lock && lock.expiresAt && now > lock.expiresAt) {
         lockedCamTags[role] = null;
         lock = null;
       }
       if (lock) {
-        const candidates = [...faceList, ...objList, ...motionBoxes];
+        const activeObjs = objList.filter((ob) => !ob.isParked);
+        const isCustomCircle = Array.isArray(lock.relPoints) && lock.relPoints.length >= 3;
+        const candidates = isCustomCircle
+          ? [...faceList, ...activeObjs.filter((ob) => ob.category !== "vehicle" || (lock.nw >= 0.12))]
+          : [...faceList, ...activeObjs];
         if (candidates.length) {
           const lx = lock.nx + lock.nw / 2, ly = lock.ny + lock.nh / 2;
-          let nearest = null, bestD = 0.22;
+          const lockArea = Math.max(0.0005, lock.nw * lock.nh);
+          let nearest = null, bestD = isCustomCircle ? 0.10 : 0.15;
           for (const c of candidates) {
-            const d = Math.hypot((c.nx + c.nw / 2) - lx, (c.ny + c.nh / 2) - ly);
-            if (d < bestD) { bestD = d; nearest = c; }
+            const cx = c.nx + c.nw / 2, cy = c.ny + c.nh / 2;
+            const d = Math.hypot(cx - lx, cy - ly);
+            if (d >= bestD) continue;
+            // Require real overlap with the drawn shape so it never jumps to an adjacent box
+            const ix0 = Math.max(lock.nx, c.nx), iy0 = Math.max(lock.ny, c.ny);
+            const ix1 = Math.min(lock.nx + lock.nw, c.nx + c.nw), iy1 = Math.min(lock.ny + lock.nh, c.ny + c.nh);
+            if (ix1 <= ix0 || iy1 <= iy0) continue;
+            const cArea = Math.max(0.0005, c.nw * c.nh);
+            const sizeRatio = cArea / lockArea;
+            if (isCustomCircle && (sizeRatio > 3.2 || sizeRatio < 0.25)) continue;
+            bestD = d;
+            nearest = c;
           }
           if (nearest) {
-            lock.nx = nearest.nx; lock.ny = nearest.ny; lock.nw = nearest.nw; lock.nh = nearest.nh;
+            if (isCustomCircle) {
+              // Keep user's drawn shape size and glide smoothly with the target's center
+              const targetCx = nearest.nx + nearest.nw / 2;
+              const targetCy = nearest.ny + nearest.nh / 2;
+              lock.nx = Math.max(0, Math.min(1 - lock.nw, targetCx - lock.nw / 2));
+              lock.ny = Math.max(0, Math.min(1 - lock.nh, targetCy - lock.nh / 2));
+            } else {
+              lock.nx = nearest.nx; lock.ny = nearest.ny; lock.nw = nearest.nw; lock.nh = nearest.nh;
+            }
           }
         }
       }
@@ -5619,6 +5748,7 @@
       }
       const activeFilters = camFilters[role] || DEFAULT_CAM_FILTERS;
       for (const ob of objList) {
+        if (ob.isParked) continue; // Hide persistent boxes on stationary parked cars
         if (activeFilters[ob.category] === false) continue;
         frameBoxes.push({ nx: ob.nx, ny: ob.ny, nw: ob.nw, nh: ob.nh });
         const styleObj = hudCfg.override !== "auto" ? (hudCfg[hudCfg.override] || hudCfg.common) : (hudCfg[ob.category] || hudCfg.common);
