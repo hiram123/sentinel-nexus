@@ -1230,7 +1230,7 @@ def delete_face_attachment(attachment_id: int, db_path: Path | None = None) -> b
 def match_face_descriptor(
     descriptor: list[float],
     claimed_name: str = "",
-    threshold: float = 0.52,
+    threshold: float = 0.42,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     """Compare a 128-D face embedding against all saved faces in Postgres/SQLite.

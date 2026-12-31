@@ -149,8 +149,8 @@ def _pin_cookie_token(pin: str) -> str:
     return hashlib.sha256(f"sentinel-nexus-admin:{pin}".encode("utf-8")).hexdigest()
 
 
-def dispatch_local_vision_job(jpeg_bytes: bytes, timeout: float = 28.0) -> dict[str, Any] | None:
-    """If the user's Mac Local Ollama Vision Worker is online, offload vehicle analysis to it (100% free & unlimited!)."""
+def dispatch_local_vision_job(jpeg_bytes: bytes, timeout: float = 28.0, kind: str = "vehicle") -> dict[str, Any] | None:
+    """If the user's Mac Local Ollama Vision Worker is online, offload vision analysis to it (100% free & unlimited!)."""
     global VISION_JOB_COUNTER
     with VISION_LOCK:
         if (time.time() - VISION_WORKER_LAST_SEEN) > 22.0:
@@ -162,6 +162,7 @@ def dispatch_local_vision_job(jpeg_bytes: bytes, timeout: float = 28.0) -> dict[
         VISION_PENDING_JOBS.append(
             {
                 "job_id": job_id,
+                "kind": kind,
                 "image_b64": base64.b64encode(jpeg_bytes).decode("ascii"),
                 "created_at": time.time(),
             }
@@ -1645,6 +1646,73 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 self._send_json({"plate": rec}, HTTPStatus.CREATED)
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/cameras/analyze-person-safety":
+            if not self._require_auth():
+                return
+            cam_id = body.get("camera_id")
+            cam_id_int = int(cam_id) if cam_id not in (None, "") else None
+            jpeg_bytes = b""
+            photo_data = str(body.get("photo_data") or "").strip()
+            if photo_data:
+                raw_b64 = photo_data.split(",", 1)[1] if "," in photo_data else photo_data
+                try:
+                    jpeg_bytes = base64.b64decode(raw_b64)
+                except Exception:
+                    jpeg_bytes = b""
+            if not jpeg_bytes and cam_id_int is not None:
+                entry = CAMERA_LIVE_FRAMES.get(cam_id_int)
+                if entry and (time.time() - entry[1]) <= 20.0:
+                    jpeg_bytes = entry[0]
+            if not jpeg_bytes:
+                self._send_json({"ok": False, "error": "No camera frame available."}, HTTPStatus.BAD_REQUEST)
+                return
+            res = dispatch_local_vision_job(jpeg_bytes, timeout=22.0, kind="person_safety")
+            if not res or not res.get("ok"):
+                self._send_json(res or {"ok": False, "error": "Local AI worker offline."}, HTTPStatus.OK)
+                return
+            capture_id = None
+            should_log_cap = bool(res.get("unattended_toddler") or res.get("stroller_carriage"))
+            if should_log_cap:
+                snap = db._sanitize_photo_data(photo_data) or (
+                    "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes).decode("ascii")
+                    if len(jpeg_bytes) <= 260000
+                    else ""
+                )
+                is_unattended = bool(res.get("unattended_toddler"))
+                cap_label = (
+                    ("🚨 COCHE/NIÑO SOLO (TODDLER)" if res.get("stroller_carriage") else "🚨 NIÑO SOLO (TODDLER)")
+                    if is_unattended
+                    else "Coche de Bebé / Carriage"
+                )
+                cap_status = "suspicious" if is_unattended else "carriage"
+                dup_alert = False
+                now_dt = db.datetime.now(db.timezone.utc)
+                for prev in db.list_face_captures(limit=6):
+                    if cam_id_int is not None and prev.get("camera_id") != cam_id_int:
+                        continue
+                    try:
+                        prev_dt = db.datetime.fromisoformat(str(prev.get("created_at") or "").replace("Z", "+00:00"))
+                        age_s = (now_dt - prev_dt).total_seconds()
+                    except Exception:
+                        age_s = 9999
+                    if age_s <= 30 and str(prev.get("person_name") or "").upper() == cap_label.upper():
+                        dup_alert = True
+                        break
+                if not dup_alert and snap:
+                    fcap = db.create_face_capture(
+                        {
+                            "camera_id": cam_id_int,
+                            "person_name": cap_label,
+                            "match_status": cap_status,
+                            "confidence": 95 if is_unattended else 90,
+                            "photo_data": snap,
+                        }
+                    )
+                    capture_id = fcap["id"]
+            res["capture_id"] = capture_id
+            self._send_json(res, HTTPStatus.OK)
             return
 
         if path == "/api/cameras/analyze-vehicle":

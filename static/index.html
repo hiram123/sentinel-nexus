@@ -1908,14 +1908,13 @@
         </div>
       </details>
 
-      <!-- CONFIGURED CAMERAS LIST -->
-      <div class="card" style="margin-bottom:16px;">
-        <h3 style="font-size:0.96rem; margin-bottom:10px;">Configured Gate Cameras</h3>
-        <div id="camerasList" class="grid"></div>
-      </div>
+      <!-- ROW 1: CONFIGURED GATE CAMERAS + AUTHORIZED & FLAGGED LICENSE PLATES -->
+      <div class="cam-dual-grid" style="margin-bottom:16px;">
+        <div class="card">
+          <h3 style="font-size:0.96rem; margin-bottom:10px;">Configured Gate Cameras</h3>
+          <div id="camerasList" class="grid"></div>
+        </div>
 
-      <!-- AUTHORIZED PLATES DATABASE + RECENT LPR LOGS -->
-      <div class="cam-dual-grid">
         <div class="card">
           <h3 style="font-size:0.96rem; margin-bottom:10px;">Authorized &amp; Flagged License Plates</h3>
           <form id="addPlateForm" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
@@ -1937,19 +1936,21 @@
               <button type="submit" class="btn btn-primary btn-sm">+ Save Plate</button>
             </div>
           </form>
-          <div id="platesList" class="log-list"></div>
+          <div id="platesList" class="log-list" style="max-height:240px; overflow-y:auto;"></div>
+        </div>
+      </div>
+
+      <!-- ROW 2: RECENT FACE CAPTURES + RECENT VEHICLE & LICENSE PLATE CAPTURES -->
+      <div class="cam-dual-grid">
+        <div class="card">
+          <h3 style="font-size:0.96rem; margin-bottom:10px;">Recent Face Captures (Rostros Detectados)</h3>
+          <div id="faceCapturesList" class="log-list" style="max-height:540px; overflow-y:auto;"></div>
         </div>
 
         <div class="card">
           <h3 style="font-size:0.96rem; margin-bottom:10px;">Recent Vehicle Brand &amp; License Plate Captures (LPR Log)</h3>
-          <div id="plateLogsList" class="log-list"></div>
+          <div id="plateLogsList" class="log-list" style="max-height:540px; overflow-y:auto;"></div>
         </div>
-      </div>
-
-      <!-- DEDICATED RECENT FACE CAPTURES BOX (SEPARATE FROM PLATES) -->
-      <div class="card" style="margin-top:16px;">
-        <h3 style="font-size:0.96rem; margin-bottom:10px;">Recent Face Captures (Rostros Detectados)</h3>
-        <div id="faceCapturesList" class="log-list"></div>
       </div>
     </section>
 
@@ -4859,10 +4860,26 @@
 
     function startLiveBridgePolling() {
       if (liveBridgeRefreshTimer) return;
+      const inFlightImg = { lpr: false, face: false };
+      const refreshImg = (imgId, camId, key) => {
+        if (inFlightImg[key]) return;
+        const img = document.getElementById(imgId);
+        if (!img) return;
+        inFlightImg[key] = true;
+        const nextUrl = `/api/cameras/${camId}/live.jpg?t=${Date.now()}`;
+        const loader = new Image();
+        loader.onload = () => {
+          img.src = nextUrl;
+          img.style.display = "block";
+          inFlightImg[key] = false;
+        };
+        loader.onerror = () => { inFlightImg[key] = false; };
+        loader.src = nextUrl;
+      };
       liveBridgeRefreshTimer = setInterval(async () => {
         if (!document.getElementById("view-cameras").classList.contains("active")) return;
         liveCamMetaTick += 1;
-        if (liveCamMetaTick % 8 === 0) {
+        if (liveCamMetaTick % 24 === 0) {
           try {
             const r = await fetch("/api/cameras");
             if (r.ok) {
@@ -4873,23 +4890,18 @@
           } catch (_) {}
         }
         const { lprCam, faceCam } = getAssignedCameras();
-        const ts = Date.now();
         if (lprCam && lprCam.live && !lprCamStream) {
-          const img = document.getElementById("lprLiveImg");
-          img.src = `/api/cameras/${lprCam.id}/live.jpg?t=${ts}`;
-          img.style.display = "block";
+          refreshImg("lprLiveImg", lprCam.id, "lpr");
           document.getElementById("lprCamPlaceholder").style.display = "none";
           document.getElementById("lprCamBadge").textContent = "LIVE WYZE/IP";
           document.getElementById("lprCamBadge").className = "badge badge-active";
         }
         if (faceCam && faceCam.live && !faceGateStream) {
-          const img = document.getElementById("faceGateImg");
-          img.src = `/api/cameras/${faceCam.id}/live.jpg?t=${ts}`;
-          img.style.display = "block";
+          refreshImg("faceGateImg", faceCam.id, "face");
           document.getElementById("faceCamPlaceholder").style.display = "none";
           document.getElementById("faceCamBadge").textContent = "LIVE WYZE/IP";
         }
-      }, 1000);
+      }, 280);
     }
     startLiveBridgePolling();
 
@@ -5251,8 +5263,8 @@
     let trackedVehSlots = { lpr: [], face: [] }; // Tracks all vehicles per camera so parked cars hide their box and never block passing cars!
     const latestObjBoxes = { lpr: [], face: [] };
     const cocoSnapCanvas = document.createElement("canvas");
-    cocoSnapCanvas.width = 960;
-    cocoSnapCanvas.height = 540;
+    cocoSnapCanvas.width = 640;
+    cocoSnapCanvas.height = 360;
     const cocoSnapCtx = cocoSnapCanvas.getContext("2d", { willReadFrequently: true });
 
     async function ensureCocoModel() {
@@ -5265,11 +5277,12 @@
       cocoLoading = true;
       if (badge) badge.textContent = "AI LOADING...";
       try {
-        cocoModel = await window.cocoSsd.load({ base: "mobilenet_v2" });
+        // Prefer fast lite_mobilenet_v2 (~3x faster per frame) so boxes keep up with fast passing street cars!
+        cocoModel = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
         if (badge) { badge.textContent = "AI ENGINE ONLINE"; badge.className = "badge badge-active"; }
       } catch (_) {
         try {
-          cocoModel = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
+          cocoModel = await window.cocoSsd.load({ base: "mobilenet_v2" });
           if (badge) { badge.textContent = "AI ENGINE ONLINE"; badge.className = "badge badge-active"; }
         } catch (_) {
           cocoModel = null;
@@ -5305,6 +5318,7 @@
         ny: by / h,
         nw: bw / w,
         nh: bh / h,
+        score: pred.score || 0,
         category,
         customText,
         ts: Date.now(),
@@ -5343,7 +5357,7 @@
           }
           const minConf = Math.max(0.35, Math.min(0.85, Number(hudCfg.minConf) || 0.55));
           const animalFloor = 0.24;
-          const personFloor = Math.min(minConf, 0.35);
+          const personFloor = Math.min(minConf, 0.28);
           const vehFloor = Math.min(minConf, 0.38);
           const preds = await model.detect(cocoSnapCanvas, 20, animalFloor);
           const mapped = (preds || [])
@@ -5360,39 +5374,39 @@
             .filter((b) => isBoxInsideZone(role, b));
           latestObjBoxes[role] = mapped;
 
-          // Track vehicles on BOTH cameras: remember parked spots for 2 min so far-away flickering parked cars stay hidden, and wake immediately when moving!
+          // Track vehicles on BOTH cameras: remember parked spots for 10 min and ignore box jitter so neighbor & distant parked cars NEVER flash boxes until they actually drive!
           const nowMs = Date.now();
-          const roleSlots = (trackedVehSlots[role] || []).filter((s) => (nowMs - s.lastSeen) < (s.isParked ? 120000 : 6000));
+          const roleSlots = (trackedVehSlots[role] || []).filter((s) => (nowMs - s.lastSeen) < (s.isParked ? 600000 : 6000));
           trackedVehSlots[role] = roleSlots;
           const vehs = mapped.filter((m) => m.category === "vehicle");
           let passingCandidate = null;
           for (const v of vehs) {
             const cx = v.nx + v.nw / 2;
             const cy = v.ny + v.nh / 2;
-            const isDistant = v.nw < 0.065;
+            const isDistant = v.nw < 0.08;
             let slot = roleSlots.find((s) =>
-              Math.abs(cx - s.cx) < 0.065 &&
-              Math.abs(cy - s.cy) < 0.065 &&
-              Math.abs(v.nw - s.nw) < 0.08
+              Math.abs(cx - s.cx) < 0.08 &&
+              Math.abs(cy - s.cy) < 0.08 &&
+              Math.abs(v.nw - s.nw) < 0.10
             );
             if (slot) {
               const movedFromAnchor = Math.hypot(cx - slot.anchorCx, cy - slot.anchorCy);
               slot.cx = cx; slot.cy = cy; slot.nw = v.nw; slot.nh = v.nh;
               slot.lastSeen = nowMs;
-              const moveThresh = isDistant ? 0.032 : 0.04;
+              const moveThresh = isDistant ? 0.05 : 0.06;
               if (movedFromAnchor >= moveThresh) {
                 slot.anchorCx = cx;
                 slot.anchorCy = cy;
                 slot.lastMovedAt = nowMs;
                 slot.isParked = false;
                 if ((nowMs - (slot.lastAnalyzedAt || 0)) > 6000) {
-                  slot.analyzed = false; // Vehicle started moving again
+                  slot.analyzed = false; // Vehicle genuinely moved / pulled out
                 }
-              } else if ((nowMs - slot.lastMovedAt) >= 4000) {
+              } else if ((nowMs - slot.lastMovedAt) >= 2500) {
                 slot.isParked = true;
               }
             } else {
-              // Distant background/parked cars start hidden until they prove they are moving!
+              // Distant / across-the-street vehicles start hidden until they actually move!
               slot = {
                 cx, cy, nw: v.nw, nh: v.nh,
                 anchorCx: cx, anchorCy: cy,
@@ -5402,7 +5416,9 @@
               roleSlots.push(slot);
             }
             v.isParked = Boolean(slot.isParked);
-            if (role === "lpr" && hudCfg.autoVehicleAi && v.nw >= 0.045 && !slot.isParked && !slot.analyzed) {
+            const isTwoWheeler = /^(MOTO|BICI)/.test(v.customText || "");
+            const minScanW = isTwoWheeler ? 0.032 : 0.045;
+            if (role === "lpr" && hudCfg.autoVehicleAi && v.nw >= minScanW && !slot.isParked && !slot.analyzed) {
               if (!passingCandidate || slot.firstSeen > passingCandidate.slot.firstSeen) {
                 passingCandidate = { v, slot };
               }
@@ -5415,12 +5431,48 @@
             window.analyzeVehicleBrand("lpr", true, passingCandidate.v);
           }
 
-          // When a person is spotted on EITHER camera, zoom-crop their upper body from full 1080p HD to check Face ID!
-          if (hudCfg.showFaces && window.faceapi && Date.now() - (lastAutoPersonFaceAt[role] || 0) > 8000) {
-            const personBox = mapped.find((m) => m.category === "common" && m.nw >= 0.04 && m.nh >= 0.08);
-            if (personBox) {
-              lastAutoPersonFaceAt[role] = Date.now();
-              checkPersonCropFaceId(role, src, personBox);
+          // Redraw HUD overlay immediately after detection so squares snap onto fast-moving cars with zero delay!
+          renderCamOverlayForRole(role, role === "lpr" ? "lprOverlayCanvas" : "faceOverlayCanvas", role === "face");
+
+          // When a REAL upright person is spotted on EITHER camera, check Face ID & safety (and ignore frozen static false-positives like truck beds!)
+          const personBoxes = mapped.filter((m) =>
+            m.category === "common" &&
+            (m.score || 0) >= 0.42 &&
+            m.nw >= 0.03 && m.nh >= 0.075 &&
+            m.nh >= m.nw * 0.85
+          );
+          if (personBoxes.length) {
+            if (!window._stationaryPersonSlots) window._stationaryPersonSlots = { lpr: [], face: [] };
+            const pSlots = (window._stationaryPersonSlots[role] || []).filter((s) => (nowMs - s.lastSeen) < 60000);
+            window._stationaryPersonSlots[role] = pSlots;
+            let activePerson = null;
+            for (const pb of personBoxes) {
+              const px = pb.nx + pb.nw / 2, py = pb.ny + pb.nh / 2;
+              let ps = pSlots.find((s) => Math.abs(px - s.cx) < 0.04 && Math.abs(py - s.cy) < 0.04);
+              if (ps) {
+                ps.lastSeen = nowMs;
+                const moved = Math.hypot(px - ps.anchorCx, py - ps.anchorCy);
+                if (moved >= 0.035) {
+                  ps.anchorCx = px; ps.anchorCy = py; ps.lastMovedAt = nowMs; ps.isStatic = false;
+                } else if ((nowMs - ps.lastMovedAt) >= 12000) {
+                  ps.isStatic = true; // Frozen object (e.g. truck bed / bush) — don't re-scan Face ID
+                }
+                ps.cx = px; ps.cy = py;
+              } else {
+                ps = { cx: px, cy: py, anchorCx: px, anchorCy: py, lastSeen: nowMs, lastMovedAt: nowMs, isStatic: false };
+                pSlots.push(ps);
+              }
+              if (!ps.isStatic && !activePerson) activePerson = pb;
+            }
+            if (activePerson) {
+              if (hudCfg.showFaces && window.faceapi && Date.now() - (lastAutoPersonFaceAt[role] || 0) > 8000) {
+                lastAutoPersonFaceAt[role] = Date.now();
+                checkPersonCropFaceId(role, src, activePerson);
+              }
+              if (Date.now() - (lastAutoSafetyCheckAt[role] || 0) > 9000) {
+                lastAutoSafetyCheckAt[role] = Date.now();
+                checkPersonAdultOrToddler(role, src, personBoxes);
+              }
             }
           }
         }
@@ -5428,9 +5480,97 @@
       } finally {
         cocoBusy = false;
       }
-    }, 450);
+    }, 180);
 
     const lastAutoPersonFaceAt = { lpr: 0, face: 0 };
+    const lastAutoSafetyCheckAt = { lpr: 0, face: 0 };
+
+    function playSafetyBeep() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        const ctx = new AC();
+        [880, 1175].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = freq;
+          gain.gain.value = 0.14;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + idx * 0.18);
+          osc.stop(ctx.currentTime + idx * 0.18 + 0.15);
+        });
+      } catch (_) {}
+    }
+
+    async function checkPersonAdultOrToddler(role, src, personBoxes) {
+      try {
+        const sw = src.naturalWidth || src.videoWidth || 640;
+        const sh = src.naturalHeight || src.videoHeight || 360;
+        const fc = document.createElement("canvas");
+        fc.width = 768;
+        fc.height = Math.max(360, Math.round((sh / Math.max(1, sw)) * 768));
+        fc.getContext("2d").drawImage(src, 0, 0, sw, sh, 0, 0, fc.width, fc.height);
+        const frameData = fc.toDataURL("image/jpeg", 0.80);
+        const assigned = getAssignedCameras();
+        const cam = role === "lpr" ? assigned.lprCam : assigned.faceCam;
+        const res = await fetch("/api/cameras/analyze-person-safety", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            camera_id: cam ? cam.id : null,
+            photo_data: frameData,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) return;
+        const banner = document.getElementById(role === "lpr" ? "lprScanBanner" : "faceGateBanner");
+        const pBox = personBoxes[0];
+        if (data.unattended_toddler) {
+          playSafetyBeep();
+          if (banner) {
+            banner.className = "banner err show";
+            banner.textContent = data.stroller_carriage
+              ? "🚨 ALERTA DE SEGURIDAD: COCHE DE BEBÉ / NIÑO SOLO SIN ADULTO!"
+              : "🚨 ALERTA DE SEGURIDAD: NIÑO / TODDLER SOLO SIN ADULTO!";
+          }
+          latestFaceBoxes = [{
+            role,
+            nx: pBox.nx, ny: pBox.ny, nw: pBox.nw, nh: pBox.nh,
+            category: "suspicious",
+            customText: data.stroller_carriage ? "🚨 COCHE / NIÑO SOLO" : "🚨 NIÑO SOLO (TODDLER)",
+            ts: Date.now() + 5000,
+          }];
+          if (data.capture_id) loadCamerasSection();
+        } else if (data.category === "carriage_with_adult") {
+          latestFaceBoxes = [{
+            role,
+            nx: pBox.nx, ny: pBox.ny, nw: pBox.nw, nh: pBox.nh,
+            category: "common",
+            customText: "COCHE DE BEBÉ / CARRIAGE",
+            ts: Date.now(),
+          }];
+          if (data.capture_id) loadCamerasSection();
+        } else if (data.category === "toddler_with_adult") {
+          latestFaceBoxes = [{
+            role,
+            nx: pBox.nx, ny: pBox.ny, nw: pBox.nw, nh: pBox.nh,
+            category: "common",
+            customText: "NIÑO CON ADULTO",
+            ts: Date.now(),
+          }];
+        } else if (data.category === "adult") {
+          latestFaceBoxes = [{
+            role,
+            nx: pBox.nx, ny: pBox.ny, nw: pBox.nw, nh: pBox.nh,
+            category: "common",
+            customText: "ADULTO",
+            ts: Date.now(),
+          }];
+        }
+      } catch (_) {}
+    }
 
     async function checkPersonCropFaceId(role, src, pBox) {
       try {
@@ -5448,10 +5588,15 @@
         crop.getContext("2d").drawImage(src, sx, sy, cw, ch, 0, 0, crop.width, crop.height);
 
         const det = await window.faceapi
-          .detectSingleFace(crop, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.48 }))
+          .detectSingleFace(crop, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.72 }))
           .withFaceLandmarks()
           .withFaceDescriptor();
-        if (!det || !det.descriptor) return;
+        if (!det || !det.descriptor || !det.detection) return;
+        // Require a real human-sized, human-proportioned face box (stops truck beds, boxes & shadows from triggering Face ID!)
+        const fbox = det.detection.box;
+        if (!fbox || fbox.width < 38 || fbox.height < 38) return;
+        const aspect = fbox.width / Math.max(1, fbox.height);
+        if (aspect < 0.55 || aspect > 1.45) return;
 
         const photoData = crop.toDataURL("image/jpeg", 0.85);
         const assigned = getAssignedCameras();
@@ -5832,7 +5977,7 @@
       if (!document.getElementById("view-cameras").classList.contains("active")) return;
       renderCamOverlayForRole("lpr", "lprOverlayCanvas", false);
       renderCamOverlayForRole("face", "faceOverlayCanvas", true);
-    }, 220);
+    }, 110);
 
     document.getElementById("startLprLocalBtn").addEventListener("click", async () => {
       const banner = document.getElementById("lprScanBanner");

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import http.client
 import json
 import os
 import queue
@@ -190,6 +191,47 @@ def normalize_rtsp_url(raw_url: str, user: str = "", password: str = "") -> tupl
     return normalized, is_tls, host, port
 
 
+class KeepAlivePusher:
+    """Reuses a persistent HTTPS connection to Render so 4 FPS pushes skip repeated TLS handshakes."""
+
+    def __init__(self, base_url: str, ssl_ctx: ssl.SSLContext) -> None:
+        parsed = urllib.parse.urlparse(base_url.rstrip("/"))
+        self.scheme = parsed.scheme or "https"
+        self.host = parsed.hostname or ""
+        self.port = parsed.port or (443 if self.scheme == "https" else 80)
+        self.base_path = parsed.path.rstrip("/")
+        self.ssl_ctx = ssl_ctx
+        self._conn: http.client.HTTPConnection | None = None
+
+    def _connect(self) -> http.client.HTTPConnection:
+        if self.scheme == "https":
+            return http.client.HTTPSConnection(self.host, self.port, timeout=6, context=self.ssl_ctx)
+        return http.client.HTTPConnection(self.host, self.port, timeout=6)
+
+    def post(self, path_and_query: str, data: bytes, content_type: str) -> None:
+        full_path = f"{self.base_path}{path_and_query}"
+        headers = {"Content-Type": content_type, "Connection": "keep-alive"}
+        for attempt in range(2):
+            try:
+                if self._conn is None:
+                    self._conn = self._connect()
+                self._conn.request("POST", full_path, body=data, headers=headers)
+                resp = self._conn.getresponse()
+                resp.read()
+                if resp.status >= 400:
+                    raise RuntimeError(f"HTTP {resp.status}")
+                return
+            except Exception:
+                try:
+                    if self._conn:
+                        self._conn.close()
+                except Exception:
+                    pass
+                self._conn = None
+                if attempt == 1:
+                    raise
+
+
 def push_frame(base_url: str, camera_id: int, key: str, jpeg_bytes: bytes, ctx: ssl.SSLContext) -> None:
     endpoint = f"{base_url.rstrip('/')}/api/cameras/{camera_id}/push-frame?key={urllib.parse.quote(key)}"
     req = urllib.request.Request(
@@ -277,6 +319,8 @@ class CameraWorker:
 
     def _push_video_loop(self) -> None:
         sent_count = 0
+        pusher = KeepAlivePusher(self.base_url, self.ssl_ctx)
+        path_q = f"/api/cameras/{self.cam_id}/push-frame?key={urllib.parse.quote(self.key)}"
         while not self._stop.is_set():
             self._frame_event.wait(timeout=1.0)
             self._frame_event.clear()
@@ -286,9 +330,9 @@ class CameraWorker:
             if not frame or self._stop.is_set():
                 continue
             try:
-                push_frame(self.base_url, self.cam_id, self.key, frame, self.ssl_ctx)
+                pusher.post(path_q, frame, "image/jpeg")
                 sent_count += 1
-                if sent_count == 1 or sent_count % 30 == 0:
+                if sent_count == 1 or sent_count % 60 == 0:
                     print(
                         f"[LIVE CAM #{self.cam_id} {self.name}] Pushed frame #{sent_count} ({len(frame)} bytes)",
                         flush=True,
@@ -397,7 +441,7 @@ class CameraWorker:
                     "-vf", vf_filter,
                     "-f", "image2pipe",
                     "-vcodec", "mjpeg",
-                    "-q:v", "3",
+                    "-q:v", "5",
                     "pipe:1",
                 ]
                 if use_audio:
@@ -551,23 +595,40 @@ def sanitize_plate_number(raw: Any) -> str:
 def run_local_ollama_vision_worker(
     base_url: str, key: str, ssl_ctx: ssl.SSLContext, ollama_url: str = "http://127.0.0.1:11434", model: str = "qwen2.5vl:3b"
 ) -> None:
-    """Polls Render for vehicle vision jobs and solves them 100% locally & free on Apple Silicon via Ollama."""
-    prompt = (
+    """Polls Render for vehicle & child-safety vision jobs and solves them 100% locally & free on Apple Silicon via Ollama."""
+    vehicle_prompt = (
         "You are an expert automotive forensics & ALPR analyst inspecting a security camera image of a vehicle in Puerto Rico / USA. "
-        "Focus ONLY on the LARGEST, CLOSEST FOREGROUND vehicle centered in the image (ignore smaller cars parked behind it). "
-        "Read the front/rear brand emblem carefully first (e.g. Nissan circle + V-Motion = Kicks/Versa/Sentra; Mazda = Mazda3/CX-5; "
-        "Hyundai = Elantra/Ioniq/Tucson; Toyota = Corolla/Yaris/RAV4). "
-        "CRITICAL LICENSE PLATE RULES: Puerto Rico plates have strictly 6 characters: 3 letters + 3 numbers (example format: EIR877 or JTX427, max 7 characters). "
-        "ONLY output plate_number if the actual characters on the plate are clearly sharp and readable. "
-        "NEVER invent example numbers like 123456789, NEVER write 'Desconocido' or 'Unknown' in plate_number, and NEVER add extra digits. "
+        "Focus ONLY on the LARGEST, CLOSEST FOREGROUND vehicle (car, SUV, pickup, van, motorcycle, scooter, bicycle, or truck) centered in the image (ignore smaller vehicles parked behind it). "
+        "Read the front/rear brand emblem carefully first (cars: Nissan, Mazda, Hyundai, Toyota, Honda, Ford, Kia, Chevrolet, Jeep, Tesla; "
+        "motorcycles: Yamaha, Honda, Suzuki, Kawasaki, Harley-Davidson, BMW, Ducati, KTM, Vespa, Can-Am; bicycles: Trek, Specialized, Giant, Schwinn, BMX, or Desconocido). "
+        "CRITICAL LICENSE PLATE RULES: Puerto Rico plates have strictly 6 characters: 3 uppercase letters followed by 3 digits (max 7 characters). "
+        "ONLY output plate_number if the actual characters physically printed on the plate in this image are clearly sharp and readable. "
+        "NEVER invent or copy any example plate, NEVER write 'Desconocido' or 'Unknown' in plate_number, and NEVER guess extra digits. "
         "If the plate is dark, blurry, motion-blurred, or washed out by headlights/IR glare, set plate_number to empty string \"\". "
         "Reply ONLY with a single JSON object (no markdown) with keys: "
-        "make (exact brand like Nissan, Mazda, Toyota, Honda, Ford, Hyundai, Kia, Mitsubishi, Chevrolet, or Desconocido), "
-        "model (exact model like Kicks, Versa, 3, Corolla, Yaris, RAV4, Civic, Mirage, Elantra, Ioniq 6, F-150, or Desconocido), "
+        "make (exact brand like Nissan, Mazda, Toyota, Honda, Ford, Hyundai, Kia, Mitsubishi, Chevrolet, Yamaha, Suzuki, Kawasaki, Harley-Davidson, Trek, or Desconocido), "
+        "model (exact model like Kicks, Versa, 3, Corolla, Yaris, RAV4, Civic, Mirage, Elantra, Ioniq 6, F-150, MT-07, Ninja, BMX, or Desconocido), "
         "color (in Spanish like Blanco, Negro, Rojo, Gris, Plata, Azul, or Desconocido), "
-        "vehicle_type (SUV, Crossover, Sedan, Hatchback, Pickup, Van, Moto, Camion, or Vehiculo), "
+        "vehicle_type (SUV, Crossover, Sedan, Hatchback, Pickup, Van, Moto, Scooter, Bicicleta, Camion, or Vehiculo), "
         "plate_number (exact 5-7 alphanumeric characters ONLY if clearly legible, otherwise empty string \"\"), "
-        "detected (boolean true if a vehicle is clearly visible)."
+        "detected (boolean true if a vehicle, motorcycle, or bicycle is clearly visible)."
+    )
+    safety_prompt = (
+        "You are a building & elevator safety security AI inspecting a camera frame. "
+        "Carefully check for: "
+        "1) ADULTS/TEENS count, "
+        "2) TODDLERS / YOUNG CHILDREN count (roughly ages 1 to 6, much smaller body proportions relative to doors/cars/railings), "
+        "3) BABY CARRIAGE / STROLLER (coche de bebé / pram / baby carriage), "
+        "4) MOTORCYCLE / SCOOTER or BICYCLE if present. "
+        "Do NOT mistake a distant adult for a toddler; judge by body/head proportions and surrounding objects (doors, handrails, cars, walls). "
+        "Reply ONLY with a single JSON object (no markdown) with keys: "
+        "adults_count (integer >= 0), "
+        "toddlers_count (integer >= 0), "
+        "stroller_carriage (boolean true if a baby stroller / carriage / coche de bebé is clearly visible), "
+        "motorcycle_present (boolean true if a motorcycle / scooter is clearly visible), "
+        "bicycle_present (boolean true if a bicycle is clearly visible), "
+        "unattended_toddler (boolean true ONLY if (toddlers_count >= 1 OR stroller_carriage is true) AND adults_count == 0), "
+        "summary (short phrase in Spanish, e.g. 'NIÑO SOLO SIN ADULTO', 'Coche de bebé con adulto', 'Niño acompañado de adulto', 'Motocicleta', 'Bicicleta', 'Adulto', or 'Sin personas')."
     )
 
     def _ollama_ready() -> bool:
@@ -596,13 +657,15 @@ def run_local_ollama_vision_worker(
                 time.sleep(1.0)
                 continue
             job_id = job["job_id"]
+            job_kind = str(job.get("kind") or "vehicle").strip().lower()
             b64_img = job["image_b64"]
+            active_prompt = safety_prompt if job_kind == "person_safety" else vehicle_prompt
             t0 = time.time()
             try:
                 ollama_payload = json.dumps(
                     {
                         "model": model,
-                        "prompt": prompt,
+                        "prompt": active_prompt,
                         "images": [b64_img],
                         "stream": False,
                         "format": "json",
@@ -620,28 +683,70 @@ def run_local_ollama_vision_worker(
                 raw_text = str(odata.get("response") or "").strip()
                 m = re.search(r"\{.*\}", raw_text, re.S)
                 parsed = json.loads(m.group(0)) if m else json.loads(raw_text)
-                make = str(parsed.get("make") or "Desconocido").strip()
-                model_name = str(parsed.get("model") or "").strip()
-                color = str(parsed.get("color") or "").strip()
-                vtype = str(parsed.get("vehicle_type") or "Vehículo").strip()
-                plate = sanitize_plate_number(parsed.get("plate_number"))
-                detected = bool(parsed.get("detected", True))
-                parts_lbl = [p for p in (make, model_name, color) if p and p.lower() not in {"unknown", "desconocido", "none"}]
-                label = " ".join(parts_lbl) if parts_lbl else vtype
-                summary = f"{label} ({vtype})" + (f" • Tablilla: {plate}" if plate else "")
-                result_payload = {
-                    "ok": True,
-                    "provider": f"ollama-local:{model}",
-                    "detected": detected,
-                    "make": make,
-                    "model": model_name,
-                    "color": color,
-                    "vehicle_type": vtype,
-                    "plate_number": plate,
-                    "label": label,
-                    "summary": summary,
-                }
-                print(f"[OLLAMA-VISION] Solved {job_id} in {time.time() - t0:.1f}s -> {summary}", flush=True)
+                if job_kind == "person_safety":
+                    adults = max(0, int(parsed.get("adults_count") or 0))
+                    toddlers = max(0, int(parsed.get("toddlers_count") or 0))
+                    stroller = bool(parsed.get("stroller_carriage", False))
+                    moto = bool(parsed.get("motorcycle_present", False))
+                    bike = bool(parsed.get("bicycle_present", False))
+                    unattended = bool((toddlers > 0 or stroller) and adults == 0)
+                    if unattended:
+                        category = "toddler_alone"
+                        summary = "🚨 COCHE / NIÑO SOLO SIN ADULTO" if stroller else "🚨 NIÑO / TODDLER SOLO SIN ADULTO"
+                    elif stroller:
+                        category = "carriage_with_adult"
+                        summary = f"Coche de bebé / Carriage ({adults} adulto)"
+                    elif toddlers > 0:
+                        category = "toddler_with_adult"
+                        summary = f"Niño acompañado ({adults} adulto)"
+                    elif moto:
+                        category = "motorcycle"
+                        summary = "Motocicleta detectada"
+                    elif bike:
+                        category = "bicycle"
+                        summary = "Bicicleta detectada"
+                    elif adults > 0:
+                        category = "adult"
+                        summary = f"Adulto ({adults})"
+                    else:
+                        category = "none"
+                        summary = str(parsed.get("summary") or "Sin personas").strip()
+                    result_payload = {
+                        "ok": True,
+                        "provider": f"ollama-local:{model}",
+                        "adults_count": adults,
+                        "toddlers_count": toddlers,
+                        "stroller_carriage": stroller,
+                        "motorcycle_present": moto,
+                        "bicycle_present": bike,
+                        "unattended_toddler": unattended,
+                        "category": category,
+                        "summary": summary,
+                    }
+                    print(f"[OLLAMA-SAFETY] Solved {job_id} in {time.time() - t0:.1f}s -> {summary}", flush=True)
+                else:
+                    make = str(parsed.get("make") or "Desconocido").strip()
+                    model_name = str(parsed.get("model") or "").strip()
+                    color = str(parsed.get("color") or "").strip()
+                    vtype = str(parsed.get("vehicle_type") or "Vehículo").strip()
+                    plate = sanitize_plate_number(parsed.get("plate_number"))
+                    detected = bool(parsed.get("detected", True))
+                    parts_lbl = [p for p in (make, model_name, color) if p and p.lower() not in {"unknown", "desconocido", "none"}]
+                    label = " ".join(parts_lbl) if parts_lbl else vtype
+                    summary = f"{label} ({vtype})" + (f" • Tablilla: {plate}" if plate else "")
+                    result_payload = {
+                        "ok": True,
+                        "provider": f"ollama-local:{model}",
+                        "detected": detected,
+                        "make": make,
+                        "model": model_name,
+                        "color": color,
+                        "vehicle_type": vtype,
+                        "plate_number": plate,
+                        "label": label,
+                        "summary": summary,
+                    }
+                    print(f"[OLLAMA-VISION] Solved {job_id} in {time.time() - t0:.1f}s -> {summary}", flush=True)
             except Exception as exc:
                 result_payload = {"ok": False, "error": f"Local Ollama error: {exc}"}
                 print(f"[OLLAMA-VISION] Error on {job_id}: {exc}", flush=True)
@@ -732,7 +837,7 @@ def main() -> None:
     parser.add_argument("--url", default=os.getenv("PUBLIC_BASE_URL", "https://sentinel-nexus-h4lw.onrender.com"), help="Sentinel Nexus cloud URL")
     parser.add_argument("--key", default=os.getenv("GATE_DEVICE_KEY", "sentinel2026"), help="GATE_DEVICE_KEY")
     parser.add_argument("--pin", default=os.getenv("ADMIN_PIN", "1234"), help="Dashboard ADMIN_PIN for auto-sync")
-    parser.add_argument("--fps", type=float, default=2.5, help="Frames per second pushed to dashboard")
+    parser.add_argument("--fps", type=float, default=4.0, help="Frames per second pushed to dashboard")
     parser.add_argument("--width", type=int, default=1920, help="Max frame width in pixels (1920 = Full 1080p HD)")
     args = parser.parse_args()
 
